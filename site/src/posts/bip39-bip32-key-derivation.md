@@ -1518,6 +1518,62 @@ MetaMask's [explanation of multiple recovery phrases](https://support.metamask.c
 
 ## Appendix
 
+### BIP-48: Multisignature Paths with an Extra Level
+
+BIP-32 permits key trees of different depths.
+The five-level paths in our worked examples follow the BIP-44-style hierarchy used by BIP-84 and BIP-86.
+Other account conventions can add levels with different meanings.
+
+For example, the [SSP Wallet documentation](https://sspwallet.gitbook.io/docs) gives this Bitcoin path:
+
+```text
+m/48'/0'/0'/2'/0/0
+```
+
+The additional hardened `2'` is deliberate.
+SSP uses **BIP-48 for multisignature wallets**, while our BIP-84 example uses a single-key native SegWit account.
+BIP-48 adds a **script-type level** between the account and the receiving or change branch:
+
+```text
+BIP-84:
+m / purpose' / coin_type' / account' / change / address_index
+m / 84'      / 0'         / 0'       / 0      / 0
+
+BIP-48:
+m / purpose' / coin_type' / account' / script_type' / change / address_index
+m / 48'      / 0'         / 0'       / 2'           / 0      / 0
+```
+
+For SSP's Bitcoin example, the elements mean:
+
+| Element | Meaning |
+| --- | --- |
+| `48'` | BIP-48 multisignature hierarchy |
+| First `0'` | Bitcoin mainnet |
+| Second `0'` | Account zero |
+| `2'` | Native SegWit P2WSH script type |
+| Next `0` | External receiving branch |
+| Final `0` | First key on that branch |
+
+[BIP-48](https://bips.dev/48/) explicitly lists `m/48'/0'/0'/2'/0/0` as its first mainnet receiving-key example for P2WSH.
+It uses `1'` for nested SegWit P2SH-P2WSH and `2'` for native SegWit P2WSH.
+The first four levels are hardened; the final receiving/change and key-index levels use normal derivation.
+
+**The `2'` selects P2WSH; it does not specify how many signatures are required.**
+SSP's two-signature requirement comes from the multisignature script it constructs.
+
+The address construction also differs from our worked example:
+
+* **BIP-84:** one derived public key produces a P2WPKH destination, which commits to a public-key hash.
+* **SSP's Bitcoin wallet:** the extension and phone each derive a key from their own seed. Their public keys form a **2-of-2 multisignature witness script**, and the P2WSH destination commits to that script's hash.
+
+SSP's [key-derivation implementation](https://github.com/RunOnFlux/ssp-wallet/blob/af53d58d52e05f850d5e5a81c863297e2801d6c8/src/lib/wallet.ts#L37-L70) maps P2WSH to script type `2` and hardens that level.
+Its [address-construction code](https://github.com/RunOnFlux/ssp-wallet/blob/af53d58d52e05f850d5e5a81c863297e2801d6c8/src/lib/wallet.ts#L203-L231) derives the two public keys, sorts them, and constructs the two-signature witness script.
+
+The path therefore locates a **cosigner's key**, while reproducing the multisignature address also requires the other cosigner's public-key information and the same script-construction rules.
+Spending requires both private signing keys.
+As discussed under [SSP Wallet: A Different Recovery Model](#ssp-wallet:-a-different-recovery-model), importing one existing recovery phrase into SSP would not recreate the ordinary single-key accounts used by the other wallets in our interoperability experiment.
+
 ### From Memorable Passwords to BIP-39 Recovery Phrases
 
 We can now connect this article with [The Case for Remembering Strong Passwords](../the-case-for-remembering-strong-passwords/).
