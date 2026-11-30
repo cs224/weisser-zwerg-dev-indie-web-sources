@@ -809,6 +809,7 @@ The ArNS specification defines protocol `1` for an IPFS target, and Turbo docume
 However, the **on-demand resolver in AR.IO gateway release r88** validates the resulting identifier against the 43-character format of an Arweave transaction ID.
 An ordinary IPFS directory CID fails that check.
 A correctly set record can therefore coexist with a gateway that cannot resolve it through this path.
+I reported this in [ar-io-node bug report #1157](<https://github.com/ar-io/ar-io-node/issues/1157>), with a reproduction from this experiment.
 
 
 > See
@@ -2742,6 +2743,9 @@ Our IPFS CID fails that check, and this code path does not choose IPFS retrieval
 The Console landing page also still described IPFS as **coming soon** when checked.
 These observations point to a gateway implementation gap; I did not have access to the deployed gateway's logs to confirm its internal error.
 There was no evidence that simply waiting for the one-hour TTL would make this route work.
+
+I filed [ar-io-node issue #1157](<https://github.com/ar-io/ar-io-node/issues/1157>) with the finalized record, reproducible gateway requests, and a link to this article.
+The related [draft PR #793](<https://github.com/ar-io/ar-io-node/pull/793>) implements multi-protocol ArNS and IPFS retrieval, but was still open and unmerged when checked on **2026-11-30**.
 
 The result of this experiment is therefore **a verified ArNS IPFS record, with unsuccessful website retrieval through the tested AR.IO gateways**.
 It demonstrates why we need to check the saved record and then fetch both the HTML and stylesheet through the named URL.
