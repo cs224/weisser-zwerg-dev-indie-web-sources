@@ -2441,7 +2441,7 @@ I also retrieved **both versions through Filebase's public IPFS gateway** and ve
 | Version 1 | [Open through Filebase](<https://ipfs.filebase.io/ipfs/bafybeiho5j5jbecx32fbxive32ddxanaryw6zvyqzu2ieghyayb5qvrk7i/>) |
 | Version 2 | [Open through Filebase](<https://ipfs.filebase.io/ipfs/bafybeif2i5cegydqidcvtrbdxpvjm6kwyixhfble5evphqese5dzra2gne/>) |
 
-I did not upload the files to a Filebase account; its gateway retrieved them by CID.
+At that stage I had not uploaded the files to a Filebase account; its gateway retrieved them by CID.
 The CID remains the same when we change the gateway hostname.
 A recursive gateway can discover a provider and fetch the blocks, subject to its operator's access rules and service availability.
 Our peers continue retaining the pinned revisions.
@@ -2751,3 +2751,1091 @@ The result of this experiment is therefore **a verified ArNS IPFS record, with u
 It demonstrates why we need to check the saved record and then fetch both the HTML and stylesheet through the named URL.
 The working ENS and Brave routes select the same publication independently of this ArNS limitation.
 
+### IPFS as a Service
+
+After the [Flux IPFS experiment](#learning-flux-ipfs-by-foot), I wondered whether operating a complete container deployment was overkill just to keep a static website pinned on IPFS.
+We had configured containers, persistent volumes, exposed ports, and peer connectivity, and we remained responsible for maintaining the nodes and restoring pins after a hosting-node replacement.
+That control is useful, but for this particular task I wanted something slimmer.
+
+By **IPFS as a Service**, I mean handing a content-addressed publication to a provider that operates the storage infrastructure and keeps its blocks available.
+We build the website locally, upload its directory or a CAR archive containing its IPFS blocks, and verify that the complete publication is retained and retrievable.
+The provider takes care of running the storage nodes.
+
+The directory CID still identifies the publication independently of the provider.
+We can keep using the naming arrangements above, and a later update produces a new revision whose CID we assign to the name.
+The operational work moves to the service provider; we still need to understand its retention terms, costs, authentication, and payment model.
+
+We had already considered this idea in the [FluxDrive discussion](#ipfs-and-fluxdrive), where the missing directory-root workflow prevented us from proceeding.
+That led me to look at **Filebase** and **Filecoin**.
+
+#### InterPlanetary Name System (IPNS)
+
+The [InterPlanetary Name System (IPNS)](<https://docs.ipfs.tech/concepts/ipns/>) provides a stable, updateable pointer, much like the [Swarm feed in our earlier experiment](../publishing-ethereum-swarm-basics/#put-a-stable-feed-in-front).
+Its public name is an opaque identifier derived from a public key.
+The key holder signs updates pointing to successive website CIDs, without a blockchain transaction.
+Supporting gateways resolve `/ipns/<name>/`; [ENS](#ens-names) or [DNSLink](<https://docs.ipfs.tech/concepts/dnslink/>) can supply a human-readable name in front of it.
+
+IPNS records need periodic republication, and the website's blocks still need to remain pinned separately.
+We have not configured IPNS in this experiment.
+
+#### Filebase
+
+##### History
+
+[Filebase](<https://filebase.com/>) grew out of the decentralized-storage ecosystem.
+Its Sia integration went live in **May 2019**, and its [March 2022 IPFS launch](<https://filebase.com/blog/introducing-support-for-ipfs-backed-by-decentralized-storage/>) initially used Sia as the storage backend.
+In **August 2023**, Filebase [announced the retirement of its Sia integration](<https://filebase.com/blog/sunsetting-sia/>) after lower-than-expected adoption, with the migration window ending on **15 November 2023**.
+[Sia](<https://sia.tech/>) itself continues to operate.
+
+For our experiment today, Filebase provides a **traditional, account-based managed service**: [sign-up requires an email address, password, and email verification](<https://filebase.com/docs/get-started/sign-up>), and API access uses company-issued credentials.
+IPFS still supplies content addressing and distribution, while we rely on Filebase as the storage provider.
+
+##### Sign-Up and Console
+
+I [signed up for a free Filebase account](<https://filebase.com/docs/get-started/sign-up>), which includes **5 GB of storage**, and confirmed my email address.
+That is ample capacity for this experiment, but I initially found no console workflow for publishing the complete website on the free plan:
+
+* **Import by CID** required a paid plan, so I could not simply ask Filebase to retain our existing Flux publications through that interface.
+* Inside an IPFS bucket, **Upload → Folder** also required a paid plan.
+
+Under **Buckets → Create Bucket**, I selected **IPFS** and left **Import Source** at **None**.
+Creating the **bucket itself** worked on the free plan.
+All our uploaded objects live under this bucket, so it is a prerequisite for the S3 workflow below.
+
+> My first choice, `ipfs`, was already taken: bucket names must be [globally unique across Filebase accounts](<https://filebase.com/docs/get-started/create-a-bucket#bucket-naming-rules>).
+> I accepted the suggested name, **`delightful-purple-lark`**.
+> Use your own available bucket name when following along.
+
+The bucket name identifies our storage container in Filebase's shared S3 namespace and appears in object URLs such as `https://s3.filebase.com/delightful-purple-lark/v1.car`.
+For a reader-facing portal, Filebase uses a **separate gateway name**.
+That name must [also be globally unique](<https://filebase.com/docs/ipfs/gateways/managing-dedicated-gateways#create-a-gateway>), since it becomes a hostname under `myfilebase.com`.
+
+> Under **Hosting → Gateways**, my console lists **`great-copper-penguin`** as the **default gateway** and shows **1/1 Gateways**.
+> Its base URL is `https://great-copper-penguin.myfilebase.com/`; the storage bucket remains `delightful-purple-lark`.
+
+Individual file uploads were available, which suggested another possibility: package the website into one archive and upload that.
+The distinction between uploading an archive and importing its contents turned out to matter.
+The following results describe my free-account tests.
+
+##### CAR Upload
+
+A **Content Addressable aRchive (CAR)** packages IPFS blocks and their CIDs, including the root CID from which our directory can be traversed.
+Like a TAR file, it puts several pieces of data into one file; its contents are content-addressed blocks rather than an ordinary list of filesystem entries.
+The [CAR format](<https://ipld.io/specs/transport/car/carv1/>) does not compress those blocks by default.
+
+This gives us a workflow we can run without a local IPFS daemon: build the website, construct its IPFS directory and archive locally, then send the CAR to a storage provider.
+Filebase [documents CAR imports through its S3-compatible API](<https://filebase.com/docs/ipfs/pinning/pinning-files#pinning-a-folder>), using the metadata header **`x-amz-meta-import: car`**.
+That is the path that worked with my free account.
+
+**Prepare the archive.** Continue with the saved builds from the IPFS experiment:
+
+```bash
+cd "$HOME/tmp/publishing-flux-basics/ipfs"
+install -d filebase/records
+
+# Reuse an existing archive when resuming the experiment.
+if [ ! -e v1.car ]; then
+  npx --yes ipfs-car@3.1.0 pack ./builds/v1 --output v1.car
+fi
+npx --yes ipfs-car@3.1.0 roots v1.car
+npx --yes ipfs-car@3.1.0 ls v1.car --verbose
+```
+
+I used [`ipfs-car` 3.1.0](<https://www.npmjs.com/package/ipfs-car/v/3.1.0>).
+
+> Its command is **`pack`**, not the older `--pack` syntax still shown in Filebase's guide.
+
+The directory root was exactly our original version 1 CID, `bafybeiho5j5jbecx32fbxive32ddxanaryw6zvyqzu2ieghyayb5qvrk7i`.
+I also unpacked the archive, which verifies the block hashes, and compared both extracted files with the saved build.
+Matching import settings matter when reproducing an existing CID; the CAR then carries those already-addressed blocks to Filebase.
+
+**Configure authentication.** Open **Access Keys → S3 API** in the [Filebase Console](<https://console.filebase.com/keys>).
+The fields labelled **Access token** and **Secret key** are the S3 access-key pair.
+Filebase issues them, and `curl` uses them to sign requests with **AWS Signature Version 4**.
+
+> We do not need an AWS account or the AWS CLI.
+
+Store the pair outside Git in a private curl configuration. Create the file if needed, then fill it using a text editor:
+
+```bash
+install -d -m 700 "$HOME/.config/filebase"
+touch "$HOME/.config/filebase/ipfs.curl"
+chmod 600 "$HOME/.config/filebase/ipfs.curl"
+```
+
+Its contents should be:
+
+```text
+aws-sigv4 = "aws:amz:us-east-1:s3"
+user = "YOUR_FILEBASE_ACCESS_TOKEN:YOUR_FILEBASE_SECRET_KEY"
+```
+
+The secret remains in that local file, and the upload command refers only to its path.
+See the [access-key documentation](<https://filebase.com/docs/get-started/access-keys>) for the credential model.
+The console's generic S3 panel showed `s3.filebase.io` with region `auto`; the IPFS guide specified **`s3.filebase.com` with `us-east-1`**, which I used for the successful imports below.
+
+**Import the CAR.** The example uses my bucket name; replace it with your own.
+Use a fresh object name for a new publication revision so earlier versions remain available.
+
+```bash
+filebase_bucket=delightful-purple-lark
+filebase_revision=v1
+filebase_car="$filebase_revision.car"
+filebase_sha256=$(sha256sum "$filebase_car" | cut -d ' ' -f 1)
+filebase_object_url="https://s3.filebase.com/$filebase_bucket/$filebase_car"
+
+curl --disable --config "$HOME/.config/filebase/ipfs.curl" \
+  --fail-with-body --silent --show-error \
+  --header "x-amz-content-sha256: $filebase_sha256" \
+  --header 'Content-Type: application/vnd.ipld.car' \
+  --header 'x-amz-meta-import: car' \
+  --upload-file "$filebase_car" \
+  --dump-header "filebase/records/$filebase_revision-upload.headers" \
+  --output "filebase/records/$filebase_revision-upload.body" \
+  "$filebase_object_url"
+```
+
+This is an authenticated **HTTP PUT** of the archive into the existing bucket.
+The body hash participates in signing, and `x-amz-meta-import: car` asks Filebase to import the archive's blocks and expose its directory root.
+My request returned **HTTP 200** and the expected root CID in **`x-amz-meta-cid`**.
+
+**Verify the stored object and website.** An authenticated HEAD request gives us the object's metadata:
+
+```bash
+curl --disable --config "$HOME/.config/filebase/ipfs.curl" \
+  --fail-with-body --silent --show-error --head \
+  "$filebase_object_url" > "filebase/records/$filebase_revision-head.headers"
+
+rg -i '^(HTTP/|x-amz-meta-(cid|import|pinning-status):)' \
+  "filebase/records/$filebase_revision-head.headers"
+```
+
+For version 1, the relevant values were:
+
+```text
+x-amz-meta-cid: bafybeiho5j5jbecx32fbxive32ddxanaryw6zvyqzu2ieghyayb5qvrk7i
+x-amz-meta-import: car
+x-amz-meta-pinning-status: pinned
+```
+
+The returned CID must match the root printed by `ipfs-car roots`.
+Then retrieve both website files and compare them with the saved build:
+
+```bash
+filebase_cid=$(npx --yes ipfs-car@3.1.0 roots "$filebase_car")
+filebase_gateway="https://ipfs.filebase.io/ipfs/$filebase_cid"
+
+curl --fail --silent --show-error "$filebase_gateway/index.html" \
+  > "filebase/records/$filebase_revision-index.html"
+curl --fail --silent --show-error "$filebase_gateway/style.css" \
+  > "filebase/records/$filebase_revision-style.css"
+cmp "builds/$filebase_revision/index.html" "filebase/records/$filebase_revision-index.html"
+cmp "builds/$filebase_revision/style.css" "filebase/records/$filebase_revision-style.css"
+```
+
+I repeated the CAR import for **version 2**, preserving its original CID too.
+To test genuinely new content, I created **version 3**, with new HTML headed **Hello from Filebase** and the unchanged stylesheet, and published that revision **only through Filebase**.
+
+| Revision | CAR size | Verified website |
+| --- | --- | --- |
+| Version 1 | 1,140 bytes | [Original version 1 CID](<https://ipfs.filebase.io/ipfs/bafybeiho5j5jbecx32fbxive32ddxanaryw6zvyqzu2ieghyayb5qvrk7i/>) |
+| Version 2 | 1,152 bytes | [Original version 2 CID](<https://ipfs.filebase.io/ipfs/bafybeif2i5cegydqidcvtrbdxpvjm6kwyixhfble5evphqese5dzra2gne/>) |
+| Version 3 | 1,185 bytes | [New Filebase publication](<https://ipfs.filebase.io/ipfs/bafybeihacy4psn3pjdnbwyasx5wxahqi3iyemzvw2osy2ukrdby3gwbtiu/>) |
+
+All three objects reported **pinned**, and the retrieved HTML and CSS matched their local builds byte for byte.
+The **S3 Private** label in the console concerned access through the S3 API: an unauthenticated S3 request returned 403, while the website remained public through its IPFS CID.
+
+Alongside the shared gateway at `https://ipfs.filebase.io`, I could retrieve [version 3 through my account's gateway](<https://great-copper-penguin.myfilebase.com/ipfs/bafybeihacy4psn3pjdnbwyasx5wxahqi3iyemzvw2osy2ukrdby3gwbtiu/>).
+Its HTML and stylesheet matched the saved build byte for byte through this hostname too.
+Both are Filebase entry points to the same publication: the gateway name chooses the portal, and the CID after `/ipfs/` chooses the content.
+
+**Uploading a CAR through the console did something different.**
+I prepared a separate **version 4** and used **Upload → File** to upload `v4.car` in the same bucket.
+The console accepted and pinned the file, but its returned CID was [the archive itself](<https://ipfs.filebase.io/ipfs/QmREQfxce4nxKWGMMks5k7LUE4WeiXq8yd5xJbQfvQf9D5>), rather than the directory root `bafybeiczpaczyyru6vwhgockwugfxb2vll3sisdh5wxrrvi5taq2nbgyc4` recorded inside it.
+Retrieving that console CID returned the exact **1,180-byte CAR file**; appending `/index.html` returned **404**.
+Its S3 metadata lacked the `import: car` setting present on our successful API imports.
+The [same archive CID through my account's gateway](<https://great-copper-penguin.myfilebase.com/ipfs/QmREQfxce4nxKWGMMks5k7LUE4WeiXq8yd5xJbQfvQf9D5>) behaved identically: it returned the CAR bytes, with 404 for `/index.html`.
+
+The test result summary is therefore: **the S3 API's CAR-import operation worked on my free account; the console's ordinary file upload stored the archive as a file**.
+The `.car` extension and a **Pinned** status alone did not establish that Filebase had imported the website directory.
+
+##### Conclusion
+
+For our publishing purposes, Filebase's **5 GB of free storage is a huge allowance**.
+The tested S3 CAR-import workflow lets us publish complete IPFS websites, retain earlier revisions, and verify the results without operating our own storage nodes or containers.
+As long as our storage and gateway traffic remain within the free-plan limits, Filebase could therefore serve as a **free IPFS backend for our publishing project**.
+
+The trade-off is a **conventional account with email-based sign-up**: we need an email address, a password, and email verification.
+We rely on Filebase to retain the publications under its service terms, while the CIDs let us keep using the same content references and naming arrangements.
+
+#### Filecoin
+
+##### History and What We Want to Test
+
+[Filecoin and IPFS](<https://docs.ipfs.tech/concepts/faq/#what-is-the-connection-between-ipfs-and-filecoin>) were both created by Protocol Labs as complementary protocols.
+Filecoin's [mainnet went live on 15 October 2020](<https://filecoin.io/blog/filecoin-mainnet-is-live>).
+IPFS supplies content addressing, discovery, and transfer; Filecoin adds an economic arrangement in which independent storage providers receive payment for retaining data and cryptographically proving that they still hold it.
+The website files live on the providers' storage, while blockchain records coordinate commitments, proofs, and payments.
+
+The ecosystem's funding arrangements have also been changing.
+In the Arweave article, I discussed [Interplanetary Shipyard ending its IPFS work in 2026](<../publishing-arweave-ario-basics/#interplanetary-file-system-(ipfs):-interplanetary-shipyard-ends-its-ipfs-work>).
+That episode illustrates why storage incentives and the continued maintenance of clients, gateways, and public infrastructure need to be considered separately.
+
+For this experiment, we use [Filecoin Drive](<https://filecoin.io/products/drive>) at [pin.filecoin.cloud](<https://pin.filecoin.cloud/>), which provides a browser interface for wallet connection, storage funding, and file or folder uploads.
+This brings Filecoin-backed IPFS publishing within reach without operating our own containers or IPFS nodes.
+
+After the [Filebase experiment](#filebase), I wanted to try that workflow with **wallet-based authorization and payments**, using independently operated storage providers.
+We will publish another small website containing `index.html` and `style.css`, keep it public, and check that readers can retrieve both files through IPFS.
+We will also verify that **two different providers have registered storage copies**, and inspect the associated payment arrangements.
+
+The walkthrough records my experiment, including the **obstacles**, the eventual successful publication, and **the repair needed** to complete the second copy.
+
+##### Our Wallet and the Two Consoles
+
+I used **MetaMask** with the account `0x031dD3D314348a2CC3A74856fe6CA07530eD9b3F`.
+We select [Filecoin Mainnet in MetaMask](<https://docs.filecoin.io/networks-and-tools/assets/metamask-setup>), whose EVM chain ID is **314**.
+Its Ethereum-compatible interface lets us use an existing `0x...` account, but balances belong to the selected blockchain.
+ETH on Ethereum and USDC on Polygon do not directly pay our Filecoin expenses.
+
+We need two currencies on Filecoin:
+
+| Currency | Purpose in this experiment |
+| --- | --- |
+| **Native FIL** | Pays gas for the blockchain transactions we authorize through MetaMask. |
+| **USDFC** | Funds storage payments to providers through Filecoin Pay. |
+
+<br>
+
+The browser workflow spans two applications:
+
+| Console | What we do there |
+| --- | --- |
+| [Filecoin Drive](<https://pin.filecoin.cloud/>) | Upload folders, choose public or private storage, inspect content identifiers and confirmed copies, and open or share the publication. |
+| [Filecoin Pay Console](<https://pay.filecoin.cloud/console>) | Add storage funds, manage service authorizations, inspect balances and payment rails, and withdraw available funds. |
+
+<br>
+
+Connect **the same MetaMask account** to both.
+In the Pay Console, I selected **Connect existing wallet**.
+This route required **no email registration**; the console also offered email or Google sign-in for users wanting it to create a wallet.
+The [Filecoin quickstart](<https://docs.filecoin.io/getting-started/quickstart>) describes both routes.
+
+**Wallet funds and the storage deposit are separate balances.**
+MetaMask retains our wallet keys, and native FIL stays in our account to pay gas.
+USDFC held at that MetaMask address is also a wallet balance, available for transfers, swaps, or a deposit.
+
+USDFC funds deposited into [Filecoin Pay](<https://docs.filecoin.cloud/core-concepts/filecoin-pay-overview/>) are **held by a smart contract**, not in our own wallet.
+
+> The deposited USDFC does not appear as part of our MetaMask token balance.<br>
+> **MetaMask can show zero USDFC while Filecoin Pay has a funded storage balance.**
+
+This smart contract records the balance credited to our address.
+The Pay Console displays and manages this contract account through our connected wallet.
+
+> USDFC held directly in our wallet may also need to be [imported as a custom token](<https://support.metamask.com/manage-crypto/tokens/how-to-display-tokens-in-metamask/>) before MetaMask displays it.
+> We will cover the import steps when withdrawing USDFC to obtain more FIL.
+
+We authorize the Warm Storage service to arrange payments from that deposit.
+Its **payment rails** record the payer, provider, rate, and associated payment conditions, allowing billing to continue without a new wallet confirmation for every charge.
+Some deposited funds are reserved to cover obligations, acting as escrow until the relevant storage and payment obligations have been settled.
+The deposit therefore includes both funds available for future use and amounts committed under the contract's rules.
+Available, unlocked funds can be withdrawn through a wallet-authorized transaction.
+
+##### Fund Storage from Polygon
+
+I already had **USDC on Polygon**, so I used the Pay Console's **Swap to USDFC** route with **5 USDC** as my experiment budget.
+Its Squid-powered funding dialog combines the cross-chain conversion with a deposit into Filecoin Pay and an optional native-FIL top-up for the wallet.
+The [Filecoin quickstart](<https://docs.filecoin.io/getting-started/quickstart>) documents this funding option.
+
+To follow the same route:
+
+1. Open the [Pay Console](<https://pay.filecoin.cloud/console>) with the same MetaMask account used in Drive.
+2. Select **Add funds → Swap to USDFC**, then choose **Polygon** and **USDC** as the source.
+3. Enter the amount and leave **Include 0.05 FIL for transaction fees** enabled. This was the option shown during my test.
+4. Select **Review** and inspect the expected USDFC deposit, FIL top-up, and charges. The quote can change; 5 USDC was my chosen budget.
+5. Confirm the requested approval and funding transaction in MetaMask. The source transaction needs gas on Polygon; the FIL top-up supplies gas on Filecoin.
+
+The resulting **USDFC goes directly into the payment contract**, while **native FIL goes to the connected wallet**.
+
+> **If "USDC balance is unavailable" appears:** this was my first obstacle, before I could fund storage.
+> Chrome's developer tools showed the console making Polygon RPC requests to `polygon.drpc.org` and `polygon-bor-rpc.publicnode.com`, with `ERR_CONNECTION_REFUSED` errors.
+> DNS queries returned `0.0.0.0`; Pi-hole reported **Blocked (external, NXRA)**, which [Quad9 documents as an upstream block](<https://docs.quad9.net/Setup_Guides/Miscellaneous/Pi-Hole/#blocked-domains>).
+>
+> My DNS path was **Pi-hole → dnscrypt-proxy → Quad9**. Local Pi-hole allowlist entries did not override Quad9's filtering.
+> I resolved this by forwarding lookups for just those two hostnames through Cloudflare, preserving Quad9 for other domains.
+> Changing MetaMask's RPC would not fix these requests: the console made its own browser-side connections to the Polygon endpoints.
+> The useful diagnostic is to check the failed requests and DNS responses.
+
+After resolving the balance lookup, I completed the [5 USDC funding transaction on Polygon](<https://polygonscan.com/tx/0xe2ae1443e992685537fc0d109ce7d2f1d87417de4638736a4def0bc3275366a2>).
+The balances checked after funding were:
+
+| Location on Filecoin Mainnet | Observed balance | Purpose |
+| --- | --- | --- |
+| Filecoin Pay contract account | **4.923164 USDFC** | Storage funding credited to my wallet address. |
+| MetaMask account: native FIL | **0.062503 FIL** | Wallet balance available for Filecoin transaction fees. |
+| MetaMask account: USDFC | **0 USDFC** | The converted storage funds had been deposited directly into Filecoin Pay. |
+
+<br>
+
+The difference between 5 USDC spent and 4.923164 USDFC deposited also helped fund the FIL top-up, so we cannot count the whole difference as fees.
+
+> At this stage, the deposit had no storage lockup or recurring payment rate; storage authorization and publication still lay ahead.
+
+**The interface also showed Squid status errors after the transfer.**
+Browser requests to Squid's tracking API returned **HTTP 404**, but independent checks on Filecoin confirmed that both the deposit and wallet funds had arrived.
+I did not establish the cause of those status errors, and they should be kept separate from the earlier DNS problem.
+Before repeating a funding operation, check the source transaction, the Pay Console's deposit balance, and MetaMask's native-FIL balance on Filecoin Mainnet.
+
+**Pay's FIL top-up and Drive's setup requirement were misaligned.**
+The Pay dialog offered **0.05 FIL**, while Drive required a wallet balance of at least **0.1 FIL** to continue setup.
+Increasing the USDC amount did not increase that fixed FIL top-up.
+My storage deposit was sufficient, but my acquired wallet balance of **0.062503 FIL** still failed Drive's check.
+
+> The 0.1 FIL figure was Drive's application-level balance threshold; it did not mean that setup would consume 0.1 FIL in transaction fees.
+> Completing Pay's funding flow therefore left me needing another FIL top-up before I could continue in Drive.
+>
+> I found no separate FIL-only purchase in the Pay Console: its FIL top-up was bundled with another USDFC deposit.
+> Another USDFC deposit could include a second **0.05 FIL** top-up even though my wallet already held FIL; the [console's implementation keeps that option available](<https://github.com/FilOzone/filecoin-pay-explorer/blob/0e2fb84d0fe1a2d3f76108f8fdab697d8b49497d/apps/explorer/src/components/UserConsole/FundsSection/components/DirectSquidDepositDialog.tsx#L452-L459>).
+> That would have brought my balance to about **0.1125 FIL before subsequent transaction fees**, while also adding more storage credit.
+>
+> I chose to use some of my existing USDFC deposit to obtain FIL through an external swap service, [Sushi](https://www.sushi.com/), as described next.
+
+That mismatch led to the next detour.
+
+##### Get Enough FIL to Complete Setup
+
+Drive's **0.1 FIL minimum balance** was still above the approximately **0.0625 FIL** in my wallet after Pay's funding flow.
+I chose to convert **0.1 USDFC from my existing storage deposit** into native FIL, keeping the remaining operations on Filecoin Mainnet.
+The FIL already in the wallet was sufficient to pay for these transactions.
+
+**Withdraw a small amount from Filecoin Pay.**
+In the [Pay Console](<https://pay.filecoin.cloud/console>), select **Withdraw**, enter **0.1 USDFC**, and confirm the transaction in MetaMask using the connected account on Filecoin Mainnet.
+This uses the contract's [withdrawal of available, unlocked funds](<https://docs.filecoin.cloud/developer-guides/payments/payment-operations/#withdrawing-unlocked-funds>).
+
+My [withdrawal transaction](<https://filfox.info/en/tx/0xa819a431cb2258485755afd515a820e3c2341d6061a1f35674e130bd83e32ccc>) moved **0.1 USDFC into my wallet**, leaving approximately **4.823164 USDFC** deposited for storage.
+
+> The explorer's **0 FIL transferred** readout is consistent with our transaction: USDFC tokens were transferred, while FIL paid the gas fee.
+
+**Make USDFC visible in MetaMask.**
+I initially could not see the withdrawn tokens, even with Filecoin Mainnet selected.
+To display them, I first had to import the token into MetaMask.
+
+With Filecoin Mainnet selected, open MetaMask's token-management menu and choose **Add custom token** or **Import tokens**, depending on the version.
+Use these values:
+
+| Field | Value |
+| --- | --- |
+| Token contract address | `0x80b98d3aa09ffff255c3ba4a241111ff1262f045` |
+| Symbol | `USDFC` |
+| Decimals | `18` |
+
+<br>
+
+Confirm the import; MetaMask should then display the existing wallet balance.
+This [token-import operation](<https://support.metamask.com/manage-crypto/tokens/how-to-display-tokens-in-metamask/>) updates the wallet's display.
+
+**Swap USDFC for native FIL through Sushi.**
+Open [Sushi with USDFC → native FIL selected on Filecoin](<https://www.sushi.com/filecoin/swap?token0=0x80b98d3aa09ffff255c3ba4a241111ff1262f045&token1=NATIVE>) and connect the same MetaMask account.
+I exchanged the full **0.1 USDFC** withdrawn above.
+Enter the amount on the **USDFC input side**, check that the output is **native FIL**, and review the current quote and fees.
+The amount of FIL received depends on the quote at the time.
+
+This step required **two separate blockchain transactions!**
+
+> I found this very confusing: all the other swap platforms we had used in previous experiments performed the swap without requiring this two-step process.
+
+| Transaction | What it did in my experiment |
+| --- | --- |
+| [Spending approval](<https://filfox.info/en/tx/0xc5ed3e3c681a8ba9e16bf433e0fb187ecef3e613f9086f2beff5ada832024bde>) | Authorized Sushi's swap contract to spend up to **0.1 USDFC**. The tokens remained in my wallet. |
+| [Actual swap](<https://filfox.info/en/tx/0x873bb4240990111afd6e790e16986bad80e20a0a42fc5a69a86a350900cf1fe1>) | Spent that **0.1 USDFC** and delivered native FIL to my wallet. |
+
+<br>
+
+I initially thought the swap had finished after approving the spending cap, but my USDFC balance remained unchanged and the actual swap had not been broadcast.
+After the approval is confirmed, return to Sushi, complete **Swap** or **Review swap**, and confirm the second transaction in MetaMask.
+Each transaction pays its own FIL gas fee.
+We can inspect the two receipts through MetaMask's **Activity** view or the explorer links above.
+
+After the swap, my wallet held approximately **0.253 FIL** and **0 USDFC**, while **4.823164 USDFC** remained deposited in Filecoin Pay.
+The swap used the full approved amount, leaving a **zero remaining spending allowance** for that approval.
+Refreshing **Drive → Wallet and Storage** now showed enough FIL to complete setup.
+Browser-session authorization, encryption-key setup, and storage-payment approval were the remaining steps.
+
+##### Authorize the Browser, Encryption, and Storage Payments
+
+Drive's remaining setup actions used our wallet in three different ways:
+
+| Setup action | What it enables | Wallet operation and gas |
+| --- | --- | --- |
+| **Authorize browser** | A session key signs permitted storage requests on our behalf until its authorization expires. | Blockchain transaction; pays **FIL gas**. |
+| **Add encryption key** | Establishes the browser's access to encryption keys derived from wallet signatures. | Message signatures; **no blockchain transaction or gas**. |
+| **Approve storage payments** | Allows Warm Storage to arrange charges and reserve funds against our Filecoin Pay deposit. | Blockchain transaction; pays **FIL gas**. |
+
+<br>
+
+**Authorize the browser session.**
+In **Drive → Wallet and Storage**, choose **Authorize browser**, review the requested permissions and session lifetime, and confirm the transaction in MetaMask on Filecoin Mainnet.
+My [session-authorization transaction](<https://filecoin.blockscout.com/tx/0x02c27c85f6051bc7881ae605e24b01210d09fd5c4a3fe8b4af2d34a2c0323868>) registered a seven-day session labelled **Filecoin Drive**.
+Its three permissions were **create datasets**, **add pieces**, and **schedule piece removals**.
+
+The [session-key mechanism](<https://docs.filecoin.cloud/developer-guides/session-keys/>) lets the browser sign those storage requests **without another MetaMask prompt** for every operation.
+The session lifetime limits authorization to make requests.
+
+> MetaMask's main wallet key stays with the wallet, and the session cannot make arbitrary wallet transfers or withdraw our Filecoin Pay balance.
+> Its requests can nevertheless create paid storage commitments within the service approval described below.
+
+**Set up the encryption key.**
+Drive next asked me to choose **Add encryption key** and approve wallet message-signing requests.
+The [documented setup flow](<https://github.com/filecoin-project/filecoin-pin-website/blob/staging/README.md#encryption>) requires this before uploading either public or private files.
+
+> Drive asks for this even though we only want to publish a public website.
+> It is a shared prerequisite in Drive's interface; the upload's encryption setting is selected separately afterward.
+
+> For our website, we will turn **Encrypt upload (private)** off in the upload panel so readers receive ordinary HTML and CSS.
+> That switch defaults to `on` whenever the panel opens, so check it for each new upload.
+
+> **Why can these signatures expose encrypted files?**
+> Drive uses [Keysmith](<https://docs.filecoin.cloud/developer-guides/encryption/keysmith-encryption-keys/>) to derive a secret **group key** from a specific wallet signature.
+> That group key lets the application derive the keys for individual encrypted files.
+> The displayed **group key ID** identifies the group; it is public metadata, not the secret key.
+>
+> The derivation is deterministic: the same wallet signing the same derivation request recreates the same key.
+> This lets us recover access in another browser using our wallet.
+> MetaMask keeps the wallet's private key, but returns the requested signature to the application; for this particular operation, that signature supplies secret input to the [encryption-key derivation](../bip39-bip32-key-derivation/#rationale).
+>
+> Another site could obtain a matching signature by asking us to sign the same derivation request again.
+> For example, a fake Drive page might offer to "restore encryption access", reconstruct the request using our wallet address and public group key ID, and open a MetaMask signing prompt.
+> **If we approve that request with the same wallet**, MetaMask returns the matching signature to the fake page.
+> The page can then derive the same group key and decrypt files protected by it.
+>
+> The requesting website's URL is not part of these key-derivation inputs, so another page can reproduce the request.
+> It does not need to read the original Drive tab or steal its original signature.
+> **Visiting a page or connecting our wallet alone does not provide this signature; approving the matching signing request is the critical step.**
+> Knowing our public wallet address or group key ID alone is insufficient; obtaining the derivation signature gives the other site the missing secret input.
+>
+> No blockchain transaction is broadcast, so there is no gas fee.
+> The consequence is access to encrypted content, and revoking a browser session afterward cannot take back an encryption key already copied.
+> Drive's [encryption notes](<https://github.com/filecoin-project/filecoin-pin-website/blob/staging/README.md#encryption>) therefore treat these signatures and derived keys as sensitive.
+>
+> Our HTML and CSS will be published unencrypted; this warning concerns private uploads protected by the group key.
+
+**Authorize storage payments.**
+Open **Wallet and Storage → Payment approval**, review the checkbox granting Warm Storage **unlimited rate and lockup allowances**, select **Approve storage payments**, and confirm the transaction in MetaMask.
+The [operator-approval model](<https://docs.filecoin.cloud/developer-guides/payments/payment-operations/#approving-operators>) permits the service to create payment rails and lock funds for storage obligations against our deposited USDFC.
+
+My [Warm Storage approval transaction](<https://filecoin.blockscout.com/tx/0xb06874608f1bbf2b978e9eeefa08e36dfa56dcae00abfd732ad5cfc1193ff96c>) succeeded.
+The **4.823164 USDFC** deposit remained unchanged, with no storage lockup or recurring payment rate yet; the approval enabled billing for subsequent storage operations.
+After refreshing Drive's setup panel, funding and authorizations were ready for our public folder upload.
+
+##### Upload Our Public Website Folder
+
+For Filecoin, I prepared a new **version 5** of our small website:
+
+```text
+~/tmp/publishing-flux-basics/ipfs/builds/v5/
+├── index.html
+└── style.css
+```
+
+The HTML is headed **Hello from Filecoin**, identifies itself as version 5, and loads `style.css` through a relative link.
+The two source files total **946 bytes**.
+I uploaded this revision **only to Filecoin**, keeping its content distinct from the earlier Flux and Filebase publications.
+
+**Upload the folder through Drive.**
+With the funded wallet connected and the setup steps complete, open [Filecoin Drive](<https://pin.filecoin.cloud/>):
+
+1. Choose **Upload** and turn **Encrypt upload (private)** **off**. Check this each time a new upload panel opens, since the default is private.
+2. Leave **Upload location** empty for this experiment; that field organizes records within Drive.
+3. Select **Folder** and choose the entire **`v5` directory**, including both files.
+4. Click **Upload** and keep the browser tab open while Drive prepares, transfers, and registers the publication.
+
+Drive constructs the IPFS directory and packages its linked blocks into a **CAR archive in the browser**.
+The directory root CID gives `index.html` and `style.css` a common starting point, preserving the relative stylesheet link.
+This browser workflow requires no separate `ipfs-car` command or local IPFS node.
+It also keeps the folder together as one uploaded item; choosing several individual files would create separate uploads.
+
+> See Drive's [upload instructions](<https://github.com/filecoin-project/filecoin-pin-website/blob/staging/docs/user-guide.md#upload-files>) and [folder-upload explanation](<https://github.com/filecoin-project/filecoin-pin-website/blob/staging/docs/user-guide.md#folders-and-search>).
+
+**Check the resulting publication.**
+Open the uploaded folder's details and inspect the current status:
+
+| Check | What we want to see |
+| --- | --- |
+| Privacy | **Public**, so ordinary IPFS retrieval returns readable website content. |
+| Content identifiers | An **IPFS root CID** for the directory and a **Piece CID** for the stored archive. Save both. |
+| IPFS indexing | **Indexed**, indicating that the publication has been advertised for discovery. |
+| Storage copies | **2 of 2 copies confirmed**, with two different providers reporting **Storage confirmed**. |
+
+<br>
+
+**Stored alone is not our completion criterion.**
+Drive can use that label once one copy is confirmed, while another is still pending or has failed.
+Likewise, successful file transfer does not by itself establish a registered, paid storage commitment, and indexing does not guarantee that a particular gateway can retrieve the website.
+We will inspect the storage records and fetch both HTML and CSS later in the walkthrough.
+
+My first upload attempts failed before reaching this state, which is the next part of the experiment.
+
+##### My First Attempts Failed
+
+In my first attempt, my public folder upload reached **provider 5, Mongo2Stor Mainnet**, at `https://pdp.lotus.dedyn.io` and failed with **HTTP 500**.
+The error reported **Failed to store piece data** during the upload to the provider's `/pdp/piece/uploads/<upload-id>` endpoint.
+This was a server response from the storage provider.
+
+Drive offered **Retry folder upload**.
+I retried with the same `v5` folder and public-upload setting, and the operation failed again:
+
+| Attempt | Result | Error ID |
+| --- | --- | --- |
+| Initial upload | HTTP 500 - `Failed to store piece data` | `6a08cd1a-16ff-4e87-8b4e-23660bd56d37` |
+| Retry | HTTP 500 - `Failed to store piece data` | `1e75d1ff-3cc5-434d-b92c-abf2137d4612` |
+
+<br>
+
+The different error ID confirmed a fresh failed attempt, rather than the interface merely showing the original error again.
+I next checked whether the funding, approval, or input files could explain the failure.
+
+**Inspect the setup.**
+Drive uses [Synapse SDK and Synapse Core](<https://github.com/FilOzone/synapse-sdk>) together with [Filecoin Pin](<https://github.com/filecoin-project/filecoin-pin>).
+I used these software packages for local packaging, read-only contract queries, provider connectivity checks, and a CLI dry run.
+
+These checks established that:
+
+* **Funding and payment approval were sufficient.** The Pay deposit still held approximately **4.823164 USDFC**, Warm Storage was approved, and no storage lockup or recurring payment rate had started.
+* **Local packaging worked.** The two-file website produced a **1,232-byte CAR**, matching the browser's reported upload size.
+* **Several providers were approved and reachable.** At that check, Warm Storage approved providers **5, 38, 43, and 53**; all four answered `GET /pdp/ping` with **HTTP 200**.
+* **A dry run with another provider passed.** Selecting **provider 38, Brown Storage UK**, for one copy produced a ready funding estimate with no additional deposit required.
+
+> A successful ping checks connectivity, and a dry run checks preparation and estimated funding.
+> Neither demonstrates that a provider can actually write the uploaded data.
+> Provider 5's ping returned 200 while its upload operation returned 500.
+> I did **not** execute an upload to provider 38 during this diagnosis; the CLI dry run made no upload or payment.
+
+At the time, Filecoin Cloud's [storage-provider incident](<https://status.filecoin.cloud/incident/1134987>) reported reduced operations and unavailable write API calls.
+That was relevant context, but I could not connect my specific error IDs to the incident or establish the provider's internal cause.
+
+**Retry through the browser a couple of days later.**
+I returned to Drive with the same saved `v5` directory and again selected a public folder upload.
+This time, **provider 5 accepted the upload**, and the [successful registration transaction](<https://filecoin.blockscout.com/tx/0x70d2d7fdfa390977b55748ae6a7be083ec8aac588e8ddd4a4c2b25e3426c7ce3>) created **dataset 2066** and **payment rail 3528**.
+The website's HTML and CSS were then retrievable and matched the local files.
+
+I was not able to establish why the earlier errors had disappeared.
+The later success shows that this provider could store the publication a couple of days later.
+
+Drive initially confirmed only **1 of 2 copies**, so publication had progressed, but completing the intended redundancy still required the separate repair described later.
+
+##### Understand the Stored Publication
+
+The successful upload gave us several identifiers for different parts of the same arrangement.
+Using our first confirmed copy, the relationships are:
+
+| Item | What it represents | Our record |
+| --- | --- | --- |
+| **IPFS root CID** | The website directory and the links to its HTML and CSS blocks. This is the identifier readers and naming systems use. | `bafybeie63...`, shown in full below. |
+| **CAR archive** | A serialized collection of those IPFS blocks, including the directory root. | The browser produced **1,232 bytes** from our 946-byte website. |
+| **Piece CID** | Filecoin's cryptographic commitment to the stored piece, which contains our CAR archive. | `bafkzcibdua...`, shown in full below. |
+| **Dataset and piece ID** | The registered collection of pieces for this storage arrangement, and a piece's position within it. | **Dataset 2066**, containing our archive as **piece 0**. |
+| **Provider** | The operator responsible for storing the piece and submitting possession proofs. | **Provider 5, Mongo2Stor Mainnet**. |
+| **Payment rail** | The Filecoin Pay record connecting the payer, payee, recurring rate, and payment conditions. | **Rail 3528**, from my MetaMask account to provider 5's registered payee. |
+
+<br>
+
+```text
+index.html + style.css
+          |
+     IPFS directory  -------- root CID
+          |
+      CAR archive    -------- Piece CID
+          |
+  dataset 2066 / piece 0
+          |
+      provider 5     -------- payment rail 3528
+                              my wallet -> provider's payee
+```
+
+The [registration transaction](<https://filecoin.blockscout.com/tx/0x70d2d7fdfa390977b55748ae6a7be083ec8aac588e8ddd4a4c2b25e3426c7ce3>) ties these records together: it created the dataset, added the piece and its website metadata, and established the payment rail.
+The HTML, CSS, and archive bytes remain on provider storage; the blockchain records the commitments and payment arrangement.
+The [piece explorer](<https://pdp.filecoin.cloud/mainnet/piece/bafkzcibduadanyxhdvgrto52emlpawggdqdapbwbesjrmvjyjvzt6uqglwrwbvby>) and [provider explorer](<https://pdp.filecoin.cloud/mainnet/providers/0x010ecc2436e0c5ea4741cd25a27a5476fe7a252c>) offer complementary views of those records.
+
+> If the PDP explorer labels the provider as **Owner**, that identifies the party responsible for the dataset at the storage/proving layer.
+> My wallet is the **payer and authorizing identity** in the Warm Storage arrangement.
+
+**The same website can have different archive commitments.**
+During diagnosis, I also packed `v5` locally with Filecoin Pin.
+Comparing that archive with the browser's uploaded CAR revealed an instructive difference:
+
+```text
+Browser CAR:  stylesheet block -> HTML block -> directory block
+Local CAR:    HTML block -> stylesheet block -> directory block
+```
+
+Both archives were **1,232 bytes** and contained **identical blocks with identical bytes**.
+The [CAR format](<https://ipld.io/specs/transport/car/carv1/>) carries the blocks and their identifiers; changing their order in the archive did not change the directory block or any of its links.
+The website therefore retained the same root CID, while the different serialized archive bytes produced different Piece CIDs:
+
+```text
+IPFS root CID - both archives:
+bafybeie63bzkr4iov2wrrufawajkszzeb4thjoim6sozb65ttvtbhytcwe
+
+Piece CID - uploaded browser CAR:
+bafkzcibduadanyxhdvgrto52emlpawggdqdapbwbesjrmvjyjvzt6uqglwrwbvby
+
+Piece CID - locally packed diagnostic CAR:
+bafkzcibduadam24xqjurzbcgwd6shjesxuupdjtcg43iofdvjgbhsjc7haki2qyk
+```
+
+I downloaded the browser-uploaded archive from provider 5 and recomputed its Piece CID and IPFS root CID; both matched the recorded values.
+The locally packed archive was a diagnostic artifact, not another uploaded copy.
+For the later commit-only repair, I therefore needed the **Piece CID of the archive already held by the provider**.
+
+**Registration and later possession proofs are separate milestones.**
+The successful transaction establishes the registered storage arrangement.
+Under [Proof of Data Possession (PDP)](<https://docs.filecoin.cloud/core-concepts/pdp-overview/>), the provider must subsequently answer periodic challenges, and contracts verify proofs against the committed data.
+Those proofs have their own on-chain history, used by the storage service when accounting for performance and payments.
+
+At the first inspection, the explorer showed **Last proven: Never**, zero missed proving periods, and a future challenge time.
+That was consistent with a newly registered dataset awaiting its first proving period.
+I had verified registration and current retrieval; I had not yet verified a history of successful periodic proofs.
+
+The later repair added the **same stored Piece CID** on **provider 1**, as **piece 0 in dataset 2069**, with **payment rail 3531**.
+That second copy has its own storage and payment records while preserving the website's root CID and the archived publication.
+
+##### Retrieve and Verify the Website
+
+Our public `v5` website was accessible through both of these routes:
+
+* [Open version 5 through the browser gateway](<https://bafybeie63bzkr4iov2wrrufawajkszzeb4thjoim6sozb65ttvtbhytcwe.ipfs.inbrowser.link/>).
+* [Open version 5 through Filebase's public gateway](<https://ipfs.filebase.io/ipfs/bafybeie63bzkr4iov2wrrufawajkszzeb4thjoim6sozb65ttvtbhytcwe/>).
+
+Both displayed **Hello from Filecoin**, version 5, with its stylesheet.
+The first uses the [service-worker retrieval explained in our Flux IPFS experiment](#why-ipfs.io-and-dweb.link-now-use-the-browser).
+The Filebase URL returns ordinary HTML; the browser then requests `style.css` relative to the same directory root.
+
+**Why does Filebase serve a Filecoin publication?**
+I uploaded `v5` only to Filecoin Drive.
+An [IPFS gateway](<https://docs.ipfs.tech/concepts/ipfs-gateway/>) retrieves content by CID, independently of which service originally accepted the upload.
+A recursive gateway can obtain missing blocks from reachable providers, while cached blocks can satisfy later requests.
+Filebase's public gateway could therefore retrieve this publication without an upload into my Filebase account.
+
+> Serving the CID through that gateway does **not** create an object in my Filebase bucket or establish a Filebase retention subscription.
+> My paid persistence arrangement remains with the Filecoin providers.
+>
+> A successful gateway request also does not reveal which provider supplied its blocks, or whether the response came from a cache.
+
+**Compare the retrieved files with our saved build.**
+From our experiment directory, we can download both files and compare their bytes:
+
+```bash
+cd ~/tmp/publishing-flux-basics/ipfs
+
+root_cid=bafybeie63bzkr4iov2wrrufawajkszzeb4thjoim6sozb65ttvtbhytcwe
+gateway="https://ipfs.filebase.io/ipfs/$root_cid"
+mkdir -p retrieved/v5
+
+curl --fail --location "$gateway/index.html" --output retrieved/v5/index.html
+curl --fail --location "$gateway/style.css" --output retrieved/v5/style.css
+
+cmp builds/v5/index.html retrieved/v5/index.html
+cmp builds/v5/style.css retrieved/v5/style.css
+```
+
+Both comparisons succeeded with no output and exit status **0**.
+The saved verification and a fresh retrieval agreed:
+
+| File | Local and retrieved size | Result |
+| --- | --- | --- |
+| `index.html` | **524 bytes** | Identical bytes. |
+| `style.css` | **422 bytes** | Identical bytes. |
+
+<br>
+
+Their SHA-256 hashes also matched.
+
+**A provider endpoint can return CAR data.**
+Provider 5 exposes the [stored archive through its Piece CID](<https://pdp.lotus.dedyn.io/piece/bafkzcibduadanyxhdvgrto52emlpawggdqdapbwbesjrmvjyjvzt6uqglwrwbvby>).
+That response contains the **1,232-byte CAR** checked in the previous subsection.
+Its `/ipfs/<root-CID>/index.html` endpoint also returned **HTTP 200**, but with **`Content-Type: application/vnd.ipld.car`** and a download disposition.
+Filebase returned **`text/html`** for the HTML and **`text/css`** for the stylesheet.
+
+The [HTTP gateway specification](<https://docs.ipfs.tech/reference/http/gateway/#trustless-verifiable-retrieval>) distinguishes returning reassembled files from returning blocks in a verifiable CAR stream.
+The latter needs a client that can verify and decode those blocks before presenting the page.
+A CAR response for one requested path can contain only the blocks needed for that path; it need not equal the complete stored archive.
+For ordinary browsing, we use the HTML-serving gateway or the browser service-worker route above.
+
+##### Finish the Missing Second Copy through the SDK
+
+The website worked, but Drive still showed only **1 of 2 copies confirmed**.
+Provider 5 had registered its copy; **provider 1, ezpdpz-main**, showed **File received; submission receipt not recorded**.
+Pressing **Check status** did not complete that second copy.
+
+**Separate receiving bytes from committing storage.**
+The [upload pipeline](<https://docs.filecoin.cloud/developer-guides/storage/upload-pipeline/>) has distinct transfer and registration steps.
+A provider can receive and temporarily hold, or *park*, a piece before an authorized commitment registers it in a dataset and establishes its payment arrangement.
+Provider 1 already held our browser-uploaded archive, but the corresponding dataset and payment rail were missing.
+
+Drive's [recovery instructions](<https://github.com/filecoin-project/filecoin-pin-website/blob/staging/docs/user-guide.md#refresh-and-recover>) explain that **Check status** refreshes confirmations without restarting unfinished transfer or submission steps.
+It could discover a delayed registration, but could not create the missing commitment for us.
+The browser also had no provider-1 transaction hash to follow.
+
+I therefore used the SDK to finish that operation while preserving provider 5's working copy.
+This repair used **Synapse SDK 2.0.2**, **Synapse Core 0.10.3**, and **Filecoin Pin 2.4.0**.
+
+**Check for a delayed registration first.**
+I queried the wallet's datasets again, including records created by Drive rather than filtering for the CLI's own uploads.
+Only **dataset 2066 on provider 5** existed.
+I also checked that provider 1 was approved for Warm Storage, still held the exact browser-uploaded **Piece CID**, and that the existing Pay deposit and service approval covered the additional copy.
+No additional deposit was required.
+
+The Piece CID mattered here: our separately packed local CAR had different bytes and a different commitment, despite identifying the same website.
+The repair needed to commit the archive already held by provider 1.
+
+**Authorize a separate CLI session.**
+The repair helper generated a new session key locally and produced a Filecoin Pay authorization link for its public address.
+I connected the same MetaMask owner account and authorized only:
+
+* **Create data set** (`createDataSet`).
+* **Add pieces** (`addPieces`).
+
+This was an on-chain authorization with a small FIL gas fee.
+The wallet's main private key remained in MetaMask; the local helper signed storage requests with its delegated key.
+Those requests could create storage obligations against the existing approved Pay deposit, so the limited permissions still represented spending authority for storage.
+I did not grant piece-removal or service-termination permissions for this repair.
+The grant can be revoked through [Filecoin Pay's session-key page](<https://pay.filecoin.cloud/console/session-keys>); see the [session-key model](<https://docs.filecoin.cloud/developer-guides/session-keys/>) for the authorization mechanism.
+
+**The first commit exposed a signing bug.**
+The SDK's first commit request failed with **`InvalidSignature`**, before returning a transaction hash.
+A fresh chain query still showed only dataset 2066.
+The diagnosis led to two different addresses in provider 1's registry entry:
+
+| Role | Provider 1's address |
+| --- | --- |
+| Storage operator, `serviceProvider` | `0xe08f33C193225a4D21A3bb06F9deDfCfaf0F5Cf3` |
+| Registered payment recipient, `payee` | `0x5383C2F8C0d13e5AA74634bD214DED6C9E1fc01B` |
+
+<br>
+
+The dataset-creation signature includes the **payee**.
+SDK 2.0.2 filled that field with `provider.serviceProvider`, while the deployed contract verified it against the registered `provider.payee`.
+Changing that field changes the signed message, so the contract recovered a different signer and rejected the request.
+Provider 5 used the same address for both roles, which is why its successful registration did not expose this mismatch.
+
+This was a bug in the SDK path I used for the repair.
+
+**Verify the correction before submitting it.**
+I checked the saved request and corrected it using Synapse Core's lower-level signing API:
+
+1. Recover the original signature using the contract's expected payee. This reproduced the exact unexpected signer address reported by the rejection.
+2. Sign the dataset-creation request with **`provider.payee`** in the payee field. Keep the original client request identifier, add-pieces nonce, Piece CID, and metadata.
+3. Verify that the corrected signature recovers our authorized CLI session address.
+4. Simulate the corrected request against the deployed contracts with **`eth_call`**. The simulation succeeded without broadcasting a transaction.
+
+The upstream project had already merged the same correction in [Synapse SDK PR #1180](<https://github.com/FilOzone/synapse-sdk/pull/1180>).
+My preserved SDK 2.0.2 installation still contained the older code.
+For this repair, I supplied the corrected presigned authorization as **`extraData`** to **`StorageContext.commit()`**; no dependency upgrade or edit inside `node_modules` was needed.
+
+**Commit the existing piece without uploading it again.**
+Provider 1 submitted the [successful repair transaction](<https://filecoin.blockscout.com/tx/0x02fe52b67daded6f8a5784e692c5615fe3552c5baaa9f1290b1a2768c6b80eac>), confirmed in **block 6606062**.
+It created **dataset 2069**, registered the existing archive as **piece 0**, and established **payment rail 3531**.
+I saved the transaction hash as soon as it was returned, then checked its receipt and the resulting contract state.
+The commit required **no archive reupload** and left provider 5's dataset intact.
+
+I verified that both datasets were live, both pieces active, and both payment rails active with the expected payer and registered payees.
+Downloading directly from each provider returned the **same 1,232-byte CAR**, matching the saved browser upload byte for byte, its Piece CID, and the website's root CID.
+A separate **`filecoin-pin data-set list --all`** check also found both datasets; `--all` included the records carrying Drive's source metadata.
+
+| Copy | Provider | Dataset | Piece ID | Payment rail |
+| --- | --- | --- | --- | --- |
+| Original, preserved | **5 - Mongo2Stor Mainnet** | **2066** | **0** | **3528** |
+| Repaired | **1 - ezpdpz-main** | **2069** | **0** | **3531** |
+
+<br>
+
+Drive subsequently discovered the second registration and showed **Stored - 2 of 2 copies confirmed**, **Indexed**, and **Storage confirmed** for both providers.
+For provider 1 it still said **Transaction hash unavailable in this browser**, because the SDK had submitted that operation outside its saved browser workflow.
+The old **Last saved progress** entry also left the replication step as **Not verified**.
+The contract records, direct retrieval checks, and Drive's current copy count now agreed on two registered copies.
+
+##### Understand the Bill and Compare It with Swarm
+
+For the dollar comparison, I use **1 USDFC ≈ US$1** and the Swarm article's recorded exchange rate.
+A Filecoin billing month means **30 days**.
+
+**Separate setup fees from recurring charges.**
+Each provider has its own dataset and payment rail, so our two-copy arrangement incurs both sets of charges:
+
+| Component | One provider | Our two providers |
+| --- | --- | --- |
+| Create a dataset, once | **0.025 USDFC** | **0.050 USDFC** |
+| Add one piece, once: `0.008 + 0.003` | **0.011 USDFC** | **0.022 USDFC** |
+| **Initial operation fees, total** | **0.036 USDFC** | **0.072 USDFC** |
+| Fixed proving-service fee, per 30 days | **0.120 USDFC** | **0.240 USDFC** |
+| Size-based storage for our archive, per 30 days | Approximately **0.000000003 USDFC** | Approximately **0.000000006 USDFC** |
+| **Recurring total, per 30 days** | **≈0.12 USDFC** | **≈0.24 USDFC** |
+
+<br>
+
+The [pricing breakdown](<https://docs.filecoin.cloud/developer-guides/storage/storage-costs/>) separates the size-based charge of **2.50 USDFC/TiB per 30 days** from the **0.12 USDFC per active, nonempty dataset** proving-service fee.
+For our **1,232-byte archive**, the size-based component is almost invisible.
+Nearly the entire recurring bill pays for the ongoing proving service, which has overhead even for a tiny publication.
+The fixed fee applies per dataset; several pieces or website revisions in the same dataset can share it, while adding pieces still incurs operation fees and increases stored volume.
+
+**Locked funds are separate from money already spent.**
+Our initial quote reserved approximately **0.62 USDFC per new copy**: **0.50 USDFC** as a lifecycle reserve for operations, plus about **0.12 USDFC** covering the 30-day streaming-payment lockup.
+The **0.036 USDFC** operation charge came out of that lifecycle reserve, leaving **0.464 USDFC** there.
+Together with the streaming lockup, that left approximately **0.584 USDFC per copy** reserved after setup, before accrued obligations.
+
+For both copies, the remaining lifecycle reserves therefore totalled **0.928 USDFC**, plus approximately **0.24 USDFC** in streaming lockup: about **1.168 USDFC** reserved.
+The **0.072 USDFC** setup charge was already paid from the reserves; adding it again to the initial reserve requirement would count it twice.
+Under the [payment and lockup model](<https://docs.filecoin.cloud/cookbooks/payments-and-storage/>), reserved funds secure obligations and cannot all be withdrawn while those obligations remain.
+Unused lifecycle reserves can be released when the payment rails are finalized, subject to outstanding charges.
+
+**The dashboard overstated what was available.**
+With only the first copy registered, Pay's **Funds overview** showed **Locked <0.001 USDFC** and **Available 4.787 USDFC**.
+Direct contract reads, including the SDK's allowance for accrued obligations, showed a different picture:
+
+| One-copy snapshot | Dashboard | Contract-based check |
+| --- | --- | --- |
+| Remaining deposited balance | **4.787 USDFC** | **≈4.787164 USDFC** |
+| Reserved funds and accrued obligations | **<0.001 USDFC** | **≈0.584 USDFC** |
+| Currently withdrawable | **4.787 USDFC** | **≈4.203 USDFC** |
+
+<br>
+
+The deposited balance agreed; the displayed locked and available amounts did not.
+I did not establish whether the discrepancy arose from indexing or the dashboard calculation.
+Its **Funded until 16 March 2030** forecast also reflected the then-current single-copy arrangement, rather than a contractual expiry date for our intended two-copy publication.
+
+After both registrations, the saved contract check showed **4.751164 USDFC remaining** from the **4.823164 USDFC** deposit before uploading: the difference was the **0.072 USDFC** in setup fees.
+Only approximately **3.583 USDFC** was available after lockups and accrued obligations at that check.
+Those amounts change as storage obligations accrue and payments settle.
+
+**Compare the recurring cost with Swarm.**
+In the [Swarm postage purchase](../publishing-ethereum-swarm-basics/#buy-postage-through-the-browser-wallet), I paid **16.8 xBZZ**, funding an estimated **355 days** at the recorded rent.
+Using the article's exchange rate of **US$0.0795 per xBZZ** gives:
+
+```text
+Swarm:     16.8 × $0.0795 ÷ 355 × 7 ≈ $0.0263 per week
+Filecoin:  0.24 USDFC ÷ 30 × 7      ≈ $0.0560 per week
+```
+
+| Publishing arrangement | Per week | Per 30 days |
+| --- | --- | --- |
+| Swarm minimum postage batch | **≈US$0.026**, or **2.6 cents** | **≈US$0.113** |
+| Filecoin, one provider | **≈US$0.028**, or **2.8 cents** | **≈US$0.120** |
+| Filecoin, our two providers | **≈US$0.056**, or **5.6 cents** | **≈US$0.240** |
+
+<br>
+
+At those snapshots, our two-provider Filecoin arrangement cost roughly **2.1 times** the minimum Swarm batch.
+Swarm's **depth-17 batch** buys **512 MiB of nominal capacity**, with lower usable file capacity because of bucket constraints and overhead, and rent applies even to unused capacity.
+Filecoin combines the fixed proving fee with the volume actually stored: even **512 MiB on each of our two providers** would total only about **0.2424 USDFC per 30 days**, scarcely above this tiny publication's bill.
+
+Swarm handles distribution and redundancy through its network; we did not separately purchase two named provider copies there.
+Its storage rent and xBZZ exchange rate can change, so this is a dated comparison of our experiments.
+The totals compare ongoing storage, excluding currency acquisition, wallet gas, naming, and any gateway or CDN retrieval charges.
+
+##### Conclusion and What Drive Could Improve
+
+The experiment ultimately delivered what I wanted: a public website stored with **two independent Filecoin providers**, retrievable through IPFS, with wallet-based authorization and payment and no email registration.
+I did not need to keep my own IPFS node or container deployment running.
+Both registered copies served the same archive, and the retrieved HTML and CSS matched my saved build.
+
+Getting there, however, was exhausting.
+Funding detours, failed uploads, an incomplete second copy, and SDK signature debugging turned a two-file publication into a substantial troubleshooting project.
+**That is a user experience that really puts you off.**
+I only reached the successful result because I was **really, really determined** to make it work.
+Someone who simply wants to publish a small website should be able to complete the browser workflow without investigating contract signatures.
+
+The most useful improvements follow directly from those obstacles:
+
+| Observation | Consequence | Suggested improvement |
+| --- | --- | --- |
+| Quad9 blocked the console's Polygon RPC domains. | Funding failed with **USDC balance is unavailable**; I had to diagnose and reconfigure DNS. | Treat RPC reachability as a service responsibility: monitor common DNS filters, investigate and resolve blocklist entries, and provide reliable fallbacks and clear connectivity errors. |
+| Pay offered **0.05 FIL**; Drive required **0.1 FIL**, with no separate FIL-only purchase in Pay. | Storage was funded, but setup remained blocked. | Align funding guidance across consoles; offer a FIL-only top-up. |
+| Setup mixed session authorization, encryption signatures, and payment approval, even for public uploads. | Several wallet prompts obscured their different purposes. | Show one checklist explaining each permission and fee; let public uploads skip encryption setup. |
+| Provider uploads returned HTTP 500 and error IDs; retrying failed again. | I had no actionable explanation or recovery route. | Identify the failing stage and provider; provide diagnostics, incident links, and guidance on retrying or switching providers. |
+| Provider 1 held the archive without a commitment; **Check status** could not finish it. | Completing the second copy required an SDK repair. | Preserve resumable operation state; offer commit-only recovery after checking for prior registration, retaining confirmed copies. |
+| Pay understated locked funds and overstated the withdrawable balance. | Available funds and runway appeared more generous than they were. | Use a consistent contract snapshot; show forecasts for both current and intended copy counts. |
+| Two copies were confirmed while saved progress still said **Not verified**, with a missing transaction link. | The repaired publication still looked partly unfinished. | Prioritize current verified state, label historical checkpoints, and recover transaction links for external repairs. |
+
+<br>
+
+**Publishing still leaves operational responsibilities.**
+We need to keep the **Filecoin Pay deposit funded**, monitor the registered copies and subsequent possession proofs, and periodically test retrieval.
+My checks established registration and byte-identical retrieval; I had not yet verified a history of successful periodic proofs.
+The local website build, CAR archive, content identifiers, dataset IDs, and payment records remain useful recovery material.
+
+Future revisions need publication and verification, followed by updating whichever naming record points at the current root CID.
+Signing-session permissions need renewal or revocation as appropriate; their expiry does not itself terminate existing storage or its billing.
+Unneeded stored revisions and payment arrangements require explicit cleanup.
+
+I still find the underlying publishing model attractive: pay providers to retain IPFS content while choosing naming and retrieval separately.
+For me, the successful outcome demonstrated that model, while the path to it exposed how much work remains in making Drive approachable for ordinary publishers.
+
+#### Swarm as an IPFS Backend
+
+There is another possibility worth exploring: combine IPFS content addressing with the postage-funded storage from our [Swarm experiment](../publishing-ethereum-swarm-basics/).
+Could we retain our existing IPFS publications on Swarm and continue accessing them by CID?
+This section is an outlook; I have not implemented or tested these integrations.
+
+**MetaProvide's Hive is the most relevant bridge candidate.**
+[Hive](<https://github.com/MetaProvide/hive>) describes an IPFS-facing service in front of **Kubo**, **Bee**, and a **Hyperdrive local cache**.
+It mirrors content into Swarm, records **CID-to-BZZ mappings**, and serves bridged HTTP reads from Swarm, with local-cache and IPFS fallback paths.
+It also supports publishing indexed directory content as Swarm collection manifests.
+This Hive is separate from the [Hive blockchain publishing platform](../publishing-hive-basics/) used elsewhere in this series.
+
+```text
+IPFS-facing HTTP clients
+          |
+         Hive
+          |
+    +-----+------+-----------+
+    |            |           |
+   Bee          Kubo      Hyperdrive
+    |            |        local cache
+  Swarm         IPFS      and mappings
+```
+
+The [roadmap at the revision reviewed here](<https://github.com/MetaProvide/hive/blob/dd460c6c0d6ff05452993a34b7ba472dc56a07c8/README.md#roadmap>) still lists more robust static-site directory publishing and production hardening as work in progress.
+Running this stack ourselves would require maintaining its services, mappings, cache, and Swarm postage.
+A hosted version could provide a publishing service; self-hosting would bring back infrastructure responsibilities.
+
+For a later experiment, I would check both preservation of the original blocks and retrieval through unrelated IPFS clients and gateways.
+Serving `/ipfs/<CID>` through Hive alone would not establish that public IPFS routing can discover a Swarm-only copy.
+Recovery after losing local bridge mappings would also need testing.
+
+**Related tools address narrower tasks.**
+[Solar Punk's ipfs-to-swarm](<https://github.com/Solar-Punk-Ltd/ipfs-to-swarm>), listed in the [official Swarm developer resources](<https://docs.ethswarm.org/docs/develop/resources/>), migrates files and directories into a native Swarm publication with a new Swarm reference.
+The [Swarm CID converter](<https://github.com/agazso/swarm-cid-converter>) represents Swarm references as CIDs; that encoding does not transform an existing IPFS website CID into its Swarm counterpart or provide network retrieval.
+
+Hive would be the starting point for a later experiment with our two-file website, testing ongoing IPFS access backed by Swarm.
+
+#### Our Homeserver as an IPFS Backend
+
+Another future experiment would keep the website pinned on a **Kubo node on our home server**, behind the home router.
+I would like to explore publication through outbound connections, without requiring inbound port forwarding or a public HTTPS gateway at home.
+The motivation is **censorship-resistant publishing with independently replaceable intermediaries** on the publisher's and reader's sides.
+
+The desired request path would be:
+
+```text
+Reader's browser: IPFS client
+             |
+             | WebTransport + libp2p/Bitswap
+             v
+C: public retrieval proxy
+             |
+             | fetches from A through B
+             v
+B: public circuit relay
+             |
+             | connection initiated outward by A
+             v
+A: home Kubo node + pinned website
+```
+
+**A holds and advertises the publication**, while **B relays connections** using a reservation and the connection A maintains outward.
+**C accepts browser requests and obtains missing blocks on the reader's behalf**.
+The browser verifies those blocks against their CIDs and reconstructs the files.
+The aim is for C to discover A and its relay route through content and peer routing, without the publisher registering separately with every C.
+
+Keeping B and C separate is deliberate.
+If the publisher cannot reach B₁, A could use B₂ and update its advertised reachability.
+If a reader cannot reach C₁, they could use C₂ without a new publication.
+The website's root CID would remain unchanged.
+The goal is to make any **compatible, willing relay or retrieval proxy** usable, with alternative discovery paths as well as alternative data paths.
+
+**This requires more than ordinary Kubo peering.**
+WebTransport supplies browser-compatible connectivity; it does not make a peer fetch missing blocks for another peer.
+Ordinary [Bitswap serving](<https://docs.ipfs.tech/concepts/bitswap/>) answers from the node's available blocks, so C would need an explicit recursive retrieval service.
+The [circuit-relay protocol](<https://github.com/libp2p/specs/blob/master/relay/circuit-v2.md>) also permits resource limits, and Kubo's handling of limited connections needs checking before assuming the entire content transfer can remain relayed through B.
+
+**There is relevant prior work.**
+In a [2018 discussion of proxy mode](<https://github.com/ipld/ipld/issues/57#issuecomment-443976141>), Stebalien described forwarding Bitswap wantlist requests as a desired capability, particularly for mobile clients.
+Alan Shaw's [2019 proposal, "2 hop bitswap"](<https://github.com/ipfs/notes/issues/386>), explored fetching on behalf of selected peers and forwarding requests within a configurable hop budget.
+That discussion is now in an archived repository.
+
+Protocol Labs' [2020 "Jumping Bitswap" research](<https://research.protocol.ai/blog/2020/teaching-bitswap-nodes-to-jump/>) went further: its prototype forwarded requests, fetched blocks for other peers, and returned them along the reverse request path.
+It demonstrated the recursive behaviour we want at C, while also exposing duplicate traffic and cancellation problems.
+These proposals and experiments are useful starting points; they do not establish that our complete topology works with stock Kubo today.
+
+I would test this with a unique website revision initially held only by A, verifying identical HTML and CSS from a fresh browser through C.
+The checks would need to confirm the actual path through B and C, then test replacing each intermediary independently while preserving the CID.
+The home node would still need to remain available, or another retained copy would have to take over.
+
+This would explore censorship resistance through route diversity.
+Publisher anonymity would need separate consideration: ordinary IPFS [provider metadata is public](<https://docs.ipfs.tech/concepts/privacy-and-encryption/>), so this arrangement would not automatically inherit Tor's anonymity properties.
+
+##### Iroh, Pkarr, and Nym Mixnet
+
+Could we also keep the home server's network address hidden from the public bridge?
+The [Orivon browser discussed in our earlier article](../digital-civil-rights-nextcloud-i/#orivon:-a-web3-browser-with-integrated-nym-mixnet-routing) provides an interesting inspiration: it embeds a Nym mixnet client.
+Its [architecture notes](<https://github.com/OrivonBrowser/orivon-mvp/blob/main/docs/decisions/ADR-0083-nym-is-the-built-in-tunnel-and-runs-in-a-utility-process-of-its-own.md>) describe operation without paid bandwidth credentials or a NymVPN account at the time reviewed.
+That observation is specific to the integration and current network behaviour; it does not establish a permanent free-service guarantee.
+
+Three existing building blocks could support a future experiment:
+
+* [**Iroh**](<https://github.com/n0-computer/iroh>) authenticates endpoints by public key and supplies encrypted connections between them.
+* [**Pkarr**](<https://github.com/pubky/pkarr>) publishes signed, updateable DNS records under a public-key identity through the Mainline DHT or HTTP relays. It could help discover a changing endpoint while retaining a stable identity; it does not itself hide network traffic.
+* [**iroh-nym-transport**](<https://github.com/n0-computer/iroh-nym-transport>) already carries Iroh's QUIC packets through the Nym mixnet. This is an experimental implementation, with an [echo example](<https://github.com/n0-computer/iroh-nym-transport/blob/main/examples/echo.rs>) demonstrating bidirectional communication.
+
+The echo example disables direct IP transports, ordinary Iroh relays, and default address lookup.
+Both endpoints use Nym clients and exchange a ticket containing the Iroh endpoint identity and its Nym address.
+An additional Iroh relay is therefore unnecessary for that connection; Nym's gateways and mix nodes carry it.
+
+Our proposed IPFS integration could use the following request path:
+
+```text
+Reader's browser
+       | WebTransport / IPFS
+       v
+C: public retrieval proxy
+       | IPFS
+       v
+B: public IPFS bridge + Iroh/Nym adapter
+       | Iroh connection through Nym
+       v
+A: home publisher agent -> local Kubo
+```
+
+Here B would advertise the publication under its public IPFS identity and obtain missing blocks from A through Nym.
+**B would become an application bridge**, replacing its earlier role as an ordinary circuit relay.
+C would still need the recursive retrieval behaviour discussed above.
+Readers could use browser-compatible IPFS connections to C without running Nym themselves.
+
+Pkarr could supply an application-specific record connecting a stable publishing identity to the current Iroh identity, Nym address, and available bridges.
+The existing transport example exchanges tickets manually; this discovery integration would be additional work.
+Publishing and resolving those records would also need a protected path, potentially using [Pkarr's HTTP relays](<https://github.com/pubky/pkarr/blob/main/design/relays.md>) through Nym.
+The home agent would need to avoid exposing its address through ordinary IPFS announcements, direct connections, or fallback paths.
+
+This remains an outline, not a tested publishing system.
+The transport prototype reports approximately **1-3 seconds round-trip latency and 15-20 KiB/s in testnet measurements**, making small pages and bridge caching sensible starting points.
+Those measurements are specific to the prototype, rather than general limits of Nym.
+A later experiment would need to verify block retrieval, protected discovery, independent replacement of B and C, and the absence of direct connections revealing the home server's address.
+
+##### Censorship-Resistant "reverse-Nextcloud" for Identity-Free Web Publishing
+
+In my earlier [reverse-Nextcloud proposal](../censorship-resistant-reverse-nextcloud-for-identity-free-publishing/), I imagined a home appliance that publishes thoughts to the public web while keeping its operator's identity and network location private.
+The appliance would connect outward through a privacy network, and independently operated gateways would give readers ordinary HTTPS access.
+The aim was publishing without depending on a single hosting landlord, with replaceable gateways, publisher-controlled updates, and readable names.
+
+**The IPFS approach could fulfil much of that vision for static publications using existing building blocks.**
+Iroh over Nym could provide the protected connection from home to a public bridge.
+Once that bridge or another provider pins the complete publication, IPFS can distribute it independently of the home server:
+
+```text
+Publish: home server -> Iroh/Nym -> public bridge -> pinned IPFS revision
+Read:    browser -> gateway or IPFS client -> any reachable provider
+```
+
+The earlier proposal already allowed caching and mirrors.
+Here, content addressing, verified block exchange, and provider discovery would supply much of that machinery.
+Readers could retrieve retained copies while the home server is disconnected, and the slow mixnet path would not have to carry every reader's request.
+Ordinary caches can be evicted; deliberate pinning would provide the retained copies this depends on.
+
+IPNS could select successive revisions under a stable signing identity, with ENS or DNSLink supplying a readable name.
+The [naming and gateway experiments above](#naming) demonstrate how much of the reader-facing infrastructure already exists, while also showing the remaining ArNS IPFS limitation.
+Compatible gateways would retrieve ordinary IPFS content without needing to understand Iroh or Nym.
+
+This would meet many of the original goals for blogs, articles, and downloads.
+Live application features would still need a reachable backend, and hiding the home connection would not by itself establish identity-free publication: discovery, accounts, naming, and payments would also need to avoid revealing the publisher.
+The protected bridge remains an integration to build and test, but the distribution and naming layers could largely reuse systems we have already explored.
