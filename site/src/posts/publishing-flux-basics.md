@@ -2911,6 +2911,40 @@ Several approaches could help:
 **Resolving the name and trusting its HTTPS certificate are separate steps.** DNS configuration alone does not give a browser support for Handshake's DNSSEC/DANE certificate authentication; [Let's DANE](<https://github.com/buffrr/letsdane>) is an experimental proxy approach to that additional integration.
 An initial experiment could route one selected Handshake suffix through our local DNS setup, then verify both resolution and HTTPS before choosing how to make it accessible to other readers.
 
+##### User Voices
+
+These personal accounts and customer exchanges connect the service descriptions with practical experience:
+
+1. **Doug Belshaw - [Why I care about running a private, resilient blog](<https://archive.dougbelshaw.com/open-thinkering/private-resilient-blog/>)** (**30 December 2025**).
+   Describes a working stack using Njalla for the domain, DNS, and VPS, with DNSSEC, shorter TTLs, backups, and an onion address.
+   The blog runs on [Ghost](<https://ghost.org/>), an open-source publishing platform.
+   Belshaw publishes under his real name, so this demonstrates privacy and resilience rather than an anonymous publishing identity.
+
+2. **jtagcat - [This blog must move](<https://tail.c7.ee/blog-must-move/>)** (**23 August 2026**).
+   Reports a `.cat` registry objection to the registration arrangement used through Njalla, followed by moving the blog from `tail.jtag.cat` to `tail.c7.ee`.
+   The account highlights TLD compatibility, email migration, recovery dependencies, and the cost of changing a long-lived pseudonym's domain.
+   It does not establish equivalent anonymity for the replacement domain.
+
+3. **[Mynymbox customer and provider exchange](<https://monerica.io/site/mynymbox>)** (**2-6 July 2026**).
+   A customer could log in through the onion interface, but DNS management failed with a licensing error.
+   Mynymbox acknowledged that the onion hostname was missing from the module's licence configuration; the customer confirmed the fix while still reporting difficulty accessing the clearnet interface through Tor.
+   This is a concrete example of testing administration beyond signup.
+
+4. **Marius - [Njalla Has Silently Changed: A Word of Caution](<https://xn--gckvb8fzb.com/njalla-has-silently-changed-a-word-of-caution/>)** (**14 September 2025**, updated **24 November 2025**).
+   A longstanding customer investigates a change in Njalla's operating company and jurisdiction through nameserver lookups, archived terms, and support correspondence.
+   It explores the continuing trust relationship with an intermediary; the documented exchanges should be distinguished from the author's interpretations of their legal implications.
+
+5. **Privacy Guides - [Private Domain Registrars and VPS Providers](<https://discuss.privacyguides.net/t/private-domain-registrars-and-vps-providers/33824>)** (**December 2025**).
+   The opening poster describes buying a Njalla domain, testing Proton email, encountering Spamhaus blocklisting, and then obtaining a different domain through Cloudflare that worked for those tests.
+   This concerns email deliverability rather than a demonstrated failure of website resolution, and illustrates a compromise between privacy arrangements and service compatibility.
+
+6. **Tactical Tech - [Domain Games: Role-playing an online identity](<https://www.exposingtheinvisible.org/en/guides/domain-games/>)** (**7 December 2017**, updated **31 July 2020**).
+   An older, detailed account of an actual pseudonymous registration experiment: separate contact and payment arrangements, Tor/Tails, rejected purchases, verification, and continued account access.
+   Its analysis of public and private linkability remains useful.
+   The authors acknowledge that their false registration details violated their registrar agreement, making this a historical case study rather than a current registration recipe.
+
+For our own setup, we should check **TLD compatibility**, keep recovery arrangements independent of the domain, and test DNS administration through the privacy route we intend to use.
+
 ### IPFS as a Service
 
 After the [Flux IPFS experiment](#learning-flux-ipfs-by-foot), I wondered whether operating a complete container deployment was overkill just to keep a static website pinned on IPFS.
