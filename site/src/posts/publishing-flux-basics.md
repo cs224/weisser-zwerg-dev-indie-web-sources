@@ -2751,6 +2751,166 @@ The result of this experiment is therefore **a verified ArNS IPFS record, with u
 It demonstrates why we need to check the saved record and then fetch both the HTML and stylesheet through the named URL.
 The working ENS and Brave routes select the same publication independently of this ArNS limitation.
 
+### The Domain Service I Would Like to Use
+
+The [Filecoin workflow described below](#filecoin) gives me a useful model: connect a wallet, fund a smart-contract balance (using the [Filecoin Pay Console](#our-wallet-and-the-two-consoles) and the USDFC stablecoin), authorize service payments (using the [Filecoin Drive Console](#our-wallet-and-the-two-consoles)), and manage the publication through a browser console.
+I would like a similar experience for **conventional domain registration and DNS hosting**.
+
+> Readers using their browser should not even notice the difference.
+> They should simply enter an address such as `weisser-zwerg.dev` and see the Flux-hosted website through ordinary DNS and HTTPS.
+
+The blockchain would provide the publisher's management and payment interface.
+
+My desired workflow would be:
+
+1. **Fund a service balance.** Connect our wallet and deposit cryptocurrency into a smart contract. The console shows the balance available for domain and DNS services, separately from the funds still held in our wallet.
+2. **Register a domain.** Choose an available conventional DNS name and approve its price. The contract pays the participating registrar from our service balance, and the resulting registration is associated with our wallet's control.
+3. **Manage DNS through a console.** Add A, AAAA, CNAME, MX, or TXT records. Our wallet authorizes changes, and the provider publishes them through ordinary DNS. For a Flux-backed service, those records would direct readers to our application's public entry point.
+4. **Renew automatically.** Authorize a renewal policy, including spending limits. Automation triggers the permitted renewals and funds them from the contract balance, without asking us to approve every renewal individually.
+5. **Pay for DNS hosting through the same arrangement.** Registration, renewals, and DNS hosting can have separate charges while sharing the same deposited balance and wallet-based management interface.
+
+The relationship would look like this:
+
+```text
+Your wallet and management console
+                 |
+                 v
+Smart contracts
+Ownership/control, service balance, renewal policy
+                 |
+                 v
+Registrar and DNS service operators
+Execute authorized requests and report completion
+                 |
+                 v
+Ordinary DNS and HTTPS
+Readers open your Flux-hosted website normally
+```
+
+The participating providers would still perform the conventional registry and DNS operations.
+I want to access their services through blockchain-authorized requests and contract-managed payments, with the console showing both the requested changes and their actual completion.
+
+#### Nice-to-Have: DAO Governance
+
+An additional improvement would be **DAO governance of the provider organization**, including its treasury, pricing policies, and selection of operators.
+That would bring the organization closer to the distributed-service model I am looking for.
+The wallet-based workflow above is the core requirement; DAO governance would be an additional benefit.
+
+#### Doma
+
+[Doma Protocol](<https://docs.doma.xyz/readme/protocol-overview>) provides infrastructure for connecting **conventional domain registrars with blockchain-based domain management**.
+It uses **Doma Chain**, a blockchain designed for domain operations, together with registrar integrations and wallet-held domain ownership tokens.
+The registrar continues to provide the conventional registration and DNS services, while blockchain actions can authorize changes to them.
+This looks like a useful building block for the experience described above.
+
+Its documentation describes several relevant capabilities:
+
+| Desired operation | Doma building block |
+| --- | --- |
+| Control a domain through a wallet | Domain ownership tokens and permissions governing domain operations. |
+| Change DNS records | `setDNSRRSet` sets or removes a DNS resource record set. |
+| Choose authoritative nameservers | `setNameservers` requests a nameserver update. |
+| Manage DNSSEC delegation | `setDSKeys` updates the domain's DNSSEC delegation records. |
+
+The DNS and registry operations require the corresponding permissions.
+These are documented in the [smart-contract API](<https://docs.doma.xyz/api-reference/doma-smart-contracts-api/evm-proxy-doma-record-api>).
+
+Doma's [state-synchronization module](<https://docs.doma.xyz/readme/core-modules>) connects the blockchain state with registrar systems, including DNS configuration changes and lifecycle events such as transfers, renewals, and expirations.
+That supplies the connection our envisioned service needs: an authorized blockchain request leads to an operation in the conventional domain infrastructure, with the resulting state synchronized between the two.
+Readers can continue using ordinary DNS and HTTPS.
+
+For our Flux-backed website, a console could use those interfaces to submit a wallet-authorized DNS change pointing the chosen hostname at the application.
+Combining that domain-management layer with a **contract-held service balance, spending permissions, and renewal automation** could bring us closer to the Filecoin-style workflow.
+That combination is an architectural proposal; I have not verified a complete Doma-based product offering the entire prepaid registration, renewal, and DNS-hosting experience.
+DAO governance of the provider would remain an additional organizational choice.
+
+#### Operating Our Own Authoritative DNS
+
+[Namefi's explanation of the two layers](<https://namefi.io/r/en/blog/dns-on-tokenized-domains>) suggests another way to approach the DNS part of our goal: **operate our own authoritative nameservers**.
+These servers would publish the records for our domain, while readers continued using their usual DNS resolvers and browsers.
+
+The arrangement would be:
+
+1. **Register and renew the domain** through a registrar.
+2. **Run our own DNS software**, normally on at least two independently hosted instances for redundancy, with reachable public IP addresses and consistent copies of the domain's DNS configuration, called its *zone*.
+3. **Delegate the domain to those nameservers** through the registrar. If their names are under the domain itself, such as `ns1.example.org` for `example.org`, we also supply the corresponding IP addresses as *glue records*.
+4. **Manage the zone ourselves.** Keep its A, AAAA, CNAME, MX, and TXT records in configuration files, for example in Git, and deploy updates through our hosting workflow.
+
+We would not need a separate DNS-provider console or DNS-hosting subscription.
+On infrastructure managed through our wallet, the wallet would authorize deployment changes; the DNS software would serve ordinary records from the configuration we supplied.
+The zone itself would not need to live on a blockchain.
+Registration and renewals would remain separate: operating DNS does not by itself provide the contract-funded renewal arrangement described above.
+
+> **Could we run this on Flux?** In principle, authoritative DNS software fits the container model. In practice, **standard FluxCloud blocks public application port 53**: the [v8.25.0 configuration](<https://github.com/RunOnFlux/flux/blob/v8.25.0/ZelBack/config/default.js#L402>) explicitly lists it in `bannedPorts`, as did the current source checked.
+> Public authoritative DNS needs **UDP and TCP port 53**. Mapping a higher public port to port 53 inside the container would not solve this, because ordinary nameserver delegation specifies a hostname without a port number; see [RFC 1035](<https://www.rfc-editor.org/rfc/rfc1035.html#section-3.3.11>) and its [transport requirements](<https://www.rfc-editor.org/rfc/rfc1035.html#section-4.2>).
+> A direct deployment on FluxCloud therefore breaks down at this networking restriction.
+
+#### Market Overview
+
+Several offerings already cover parts of the envisioned service; 3DNS is included below as a historical example.
+I have not tested any of them yet.
+
+##### 3DNS
+
+[3DNS](<https://docs.3dns.box/docs/getting-started>) represented conventional domains such as `.com` or `.xyz` as wallet-held NFTs and explicitly documented **storing DNS records on-chain**.
+Among the offerings I researched, it was the strongest documented fit for the DNS-management part of our goal: blockchain-authorized configuration combined with ordinary browser access.
+
+3DNS also [helped power the .box project](<https://intercap.com/3dns>), and its [application announces its acquisition by .box](<https://app.3dns.box/>).
+
+However, its [wind-down notice](<https://3dns.box/transfer-to-namesilo>) announced the end of tokenization and renewals and directed non-`.box` domains to NameSilo by **2026-09-30**, with their Web3 functionality removed.
+`.box` names remain managed at My.Box (see below).
+We should therefore treat 3DNS as **a historical example of the architecture**, rather than a current candidate for our proposed service.
+
+##### Unstoppable Domains: DNS Products
+
+Alongside names such as [our `.brave` domain](#unstoppable-domains:-.brave), Unstoppable offers conventional DNS domains and [tokenization into wallet-held NFTs](<https://support.unstoppabledomains.com/support/solutions/articles/48001255554-tokenization-for-dns-domains>).
+Its [DNS-management guide](<https://support.unstoppabledomains.com/support/solutions/articles/48001248014-how-to-update-dns-records>) describes standard records and nameservers hosted through Google Cloud.
+That is promising for combining wallet ownership with familiar DNS management, but the precise relationship between on-chain records, wallet authorization, and published DNS changes needs verification before treating it as the service described above.
+
+##### Namefi
+
+[Namefi](<https://namefi.io/r/en/blog/dns-on-tokenized-domains>) combines conventional domains with NFT-based ownership and transfers.
+Its explanation makes the division clear: the blockchain governs ownership, while resolution continues through conventional DNS providers; tokenization itself introduces no new renewal mechanism.
+It therefore fits wallet-controlled ownership more closely than our proposed contract-managed DNS and payment workflow.
+
+##### Freename
+
+Freename offers conventional registration, while its [Mirroring API](<https://freename.com/apis/mirroring-api>) lets registrars represent existing DNS domains as Web3 assets without replacing their underlying domain infrastructure.
+The emphasis is on tokenization, wallet associations, and additional Web3 utilities.
+This is another potential integration building block, although those capabilities alone do not demonstrate the prepaid registration, renewal, and DNS-hosting service I want.
+
+##### .box / My.Box
+
+`.box` is a conventional DNS top-level domain, but [My.Box's current product](<https://my.box/>) starts with an ENS-compatible name held in our wallet.
+The matching DNS registration is an **optional upgrade**, and its DNS records are stored off-chain, as its [registration agreement](<https://my.box/registration-agreement>) explains.
+That makes it a more distant match: it focuses on a particular namespace and on-chain identity rather than a general domain-service balance.
+Nevertheless, it illustrates how wallet-held naming and ordinary DNS access can be combined once the DNS service is activated.
+
+##### Handshake
+
+[Handshake](<https://hsd-dev.org/>) takes a different approach: its blockchain manages ownership, registration, renewal, and delegation of **top-level names in an alternative DNS root**.
+It reuses the DNS protocol, while replacing the conventional root's source of authority.
+Names are acquired through [auctions using its native HNS coin](<https://hsd-dev.org/guides/auctions.html>) and require periodic renewal transactions.
+This provides decentralized name control, but does not register or take over a conventional domain such as `weisser-zwerg.dev`.
+
+> **Handshake is the protocol and blockchain; Namebase is a service provider built around it.** [Namebase](<https://namebase.io/faq>) operates registry/registrar and DNS-hosting services for domains under participating Handshake top-level names. Its separate [self-custody wallet](<https://namebase.io/wallet>) lets us hold HNS, participate in auctions, and manage top-level names on-chain.
+>
+> We can also use Handshake with other wallets and our own node or resolver; using Namebase is optional. The Namebase Learning Center linked below provides practical guides from that service provider.
+
+Handshake's [on-chain resource records](<https://hsd-dev.org/guides/resource-records.html>) normally refer queries to authoritative nameservers, which serve the website's A, AAAA, CNAME, and other records.
+Our idea of [operating those nameservers ourselves](#operating-our-own-authoritative-dns) still applies, including the hosting requirements discussed above.
+
+The main gap is **access without reader configuration**: ordinary DNS resolvers generally do not consult the Handshake root.
+DNS protocol compatibility alone does not make a Handshake name resolve for everyone.
+Several approaches could help:
+
+* **Combine resolution locally.** Our [split-DNS setup for `.incus`](../home-server-infrastructure/#split-dns-for-incus-with-systemd-resolved) provides a useful analogy: route selected Handshake suffixes to a Handshake resolver, keep `.incus` on its local resolver, and send conventional names through the normal DNS path. This routes queries according to an explicit policy rather than merging competing answers. Alternatively, `hsd` already implements [fallback to ICANN for existing TLDs that have not been registered on its blockchain](<https://hsd-dev.org/hsd/dns_server.js.html>). Either arrangement helps devices using that resolver; it does not change how visitors elsewhere resolve names. A browser using its own encrypted-DNS provider would also need compatible settings.
+* **Add browser integration.** A Handshake extension could provide browser-specific access, much as [Wayfinder did in our Arweave experiment](../publishing-arweave-ario-basics/#use-wayfinder-in-the-browser). [LinkFrame](<https://github.com/execc/link-frame>) illustrates this approach, but is an older project whose compatibility with current browsers would need checking before choosing it. Each reader would still need the integration.
+* **Use a gateway.** The [Namebase resolution guide](<https://learn.namebase.io/development/resolving-handshake>) also describes gateway access. A gateway exposes the website through a conventional DNS hostname, so readers can use a normal URL, at the cost of depending on that gateway and using its address.
+
+**Resolving the name and trusting its HTTPS certificate are separate steps.** DNS configuration alone does not give a browser support for Handshake's DNSSEC/DANE certificate authentication; [Let's DANE](<https://github.com/buffrr/letsdane>) is an experimental proxy approach to that additional integration.
+An initial experiment could route one selected Handshake suffix through our local DNS setup, then verify both resolution and HTTPS before choosing how to make it accessible to other readers.
+
 ### IPFS as a Service
 
 After the [Flux IPFS experiment](#learning-flux-ipfs-by-foot), I wondered whether operating a complete container deployment was overkill just to keep a static website pinned on IPFS.
@@ -3839,3 +3999,113 @@ Compatible gateways would retrieve ordinary IPFS content without needing to unde
 This would meet many of the original goals for blogs, articles, and downloads.
 Live application features would still need a reachable backend, and hiding the home connection would not by itself establish identity-free publication: discovery, accounts, naming, and payments would also need to avoid revealing the publisher.
 The protected bridge remains an integration to build and test, but the distribution and naming layers could largely reuse systems we have already explored.
+
+### Privacy Through Intermediaries
+
+Another route is to put a **privacy-focused intermediary between us and conventional domain registrars or hosting companies**.
+We pay the intermediary in cryptocurrency, and it handles the upstream service relationship.
+The aim is to keep our legal name out of that relationship while readers continue using ordinary DNS and HTTPS.
+This introduces a commercial provider we need to trust; it does not require the service itself to be decentralized.
+I have not tested any of the following services in this experiment.
+
+#### Njalla: Domain Registration
+
+[Njalla](<https://njal.la/>) describes itself as a customer of domain registration services, acting as a privacy shield for its own customers.
+Its [FAQ](<https://njal.la/faq/>) lists signup through email or XMPP and payments including Bitcoin, Litecoin, Monero, and Ethereum.
+
+The important distinction is **who appears as the registrant**.
+Under its [terms](<https://njal.la/tos/>), domains are normally registered in Njalla's name, while our agreement with Njalla establishes our rights and the option to transfer the registration to ourselves or another party.
+This goes beyond hiding contact details from public WHOIS: Njalla stands between us and the upstream registrar.
+We consequently depend on Njalla for continued service and execution of a transfer.
+The domain could point to our Flux-hosted website using ordinary DNS.
+
+#### NoctHost: Cloud Hosting
+
+[NoctHost](<https://nocthost.com/>) applies a similar intermediary model to **server hosting**.
+Its [service description](<https://nocthost.com/docs/how-it-works>) explains that we fund a USD-denominated prepaid balance with cryptocurrency, choose a server through its dashboard or API, and pay for it by the hour.
+Its [terms](<https://nocthost.com/terms>) describe both its own infrastructure and servers provisioned through providers such as Hetzner, Vultr, and DigitalOcean.
+We use NoctHost's account and billing interface instead of opening a separate account with each upstream cloud provider.
+That prepaid balance is managed by NoctHost; it is not the smart-contract-held deposit envisioned above.
+
+NoctHost says signup normally requires an email address rather than a legal name or identity documents, while reserving exceptions where law or its providers require additional information.
+**This does not mean that no identifying metadata is retained.**
+Its [privacy policy](<https://nocthost.com/privacy>) lists cryptocurrency sending addresses and transactions, payment-related IP addresses and browser metadata, and server allocation records.
+Crypto payment can reduce the personal details needed to obtain hosting, but its privacy also depends on the payment trail, account, and connections we use.
+
+#### IncogNET: Domain Registration and Hosting
+
+[IncogNET](<https://incognet.io/>) offers domain registration, VPS, web hosting, DNS, and email services, with signup using an email address rather than personal identity details.
+Its [domain-registration FAQ](<https://incognet.io/domain-registration>) explicitly describes a proxy arrangement: it uses its company name, address, and contact details when placing an order with the upstream registrar.
+The company holds the registration while we control its use; it can change the registrant details to ours if requested.
+This is the same important distinction we saw with Njalla: privacy extends to the upstream registration relationship, beyond public WHOIS redaction.
+
+Domain registration includes DNS hosting through IncogDNS.
+IncogNET says it processes payments in currencies including Bitcoin, Monero, and Litecoin in-house, while offering other coins through an integrated third-party service.
+Some domain orders involve manual review and activation.
+
+#### Mynymbox: Domain Registration and Hosting
+
+[Mynymbox](<https://mynymbox.io/>) combines VPS and web hosting with private domain registration, accepting an email alias for signup and supporting access through Tor or a VPN.
+Its [domain-registration page](<https://mynymbox.io/domainregistration>) expressly identifies **Mynymbox Hosting LLC as the registrant of record**.
+Our rights to control, use, renew, assign, and transfer the name come from our agreement with the company, subject to its terms and registry rules.
+Some TLDs cannot be registered under this arrangement.
+
+The client portal includes DNS records, nameserver settings, and DNSSEC management.
+Mynymbox describes direct payments in Bitcoin (including Lightning) and Monero through its own gateway; other coins can use an integrated swap service.
+It is therefore another candidate for obtaining a conventional domain without supplying our own registrant details upstream, while retaining dependence on the intermediary.
+
+#### BitLaunch: Cloud Hosting
+
+[BitLaunch](<https://bitlaunch.io/>) offers its own servers alongside infrastructure from **DigitalOcean, Vultr, and Linode**, managed through one interface and paid for by the hour with cryptocurrency.
+We fund a service balance and deploy through its console, API, or command-line tooling.
+That makes it comparable to NoctHost as a hosting intermediary, rather than a domain-registration service.
+
+Its [privacy explanation](<https://help.bitlaunch.io/en/articles/4847100-privacy>) describes signup with an email address and password, including temporary mailboxes, and an in-house cryptocurrency payment system.
+We can obtain the server through BitLaunch without opening our own account with each upstream cloud provider.
+Its [terms](<https://help.bitlaunch.io/en/articles/4847094-terms-and-conditions>) also bind us to the upstream providers' policies and state that payments cannot be refunded or withdrawn.
+The deposited balance remains a provider-managed balance, rather than a smart-contract-held fund.
+
+These services cover both domain registration and compute, giving us different ways to put an intermediary between our publishing identity and conventional infrastructure providers.
+The precise registration rights, retained account data, and payment arrangements matter more than the shared label of privacy-friendly hosting.
+
+#### Directories
+
+Several directories help discover and compare these services, much as conventional VPS directories help compare hosting offers.
+Their scope is usually broader than the intermediary model: accepting crypto, avoiding routine identity checks, hiding public WHOIS details, and supplying the provider's own registration details are different features.
+For our purpose, the central question is **who appears in the upstream relationship**, followed by what information the intermediary retains and how we can transfer or replace the service.
+
+##### Monerica
+
+[Monerica](<https://monerica.com/>) is a directory of services accepting Monero, with useful categories for [cloud resellers and aggregators](<https://monerica.com/web-hosting/resellers-and-aggregators>) and [domain registration and DNS](<https://monerica.com/web-hosting/domains>).
+That makes its category structure particularly close to the two kinds of intermediary discussed here.
+Profiles include descriptions, policy information, user reviews, and incident notes.
+Its [verification policy](<https://monerica.com/how-we-verify>) explains that a Verified listing has demonstrated Monero acceptance in a real transaction; this does not establish every privacy claim about the service.
+Sponsored placements are identified separately.
+
+##### KYCnot.me
+
+[KYCnot.me](<https://kycnot.me/>) covers hosting and domains alongside other cryptocurrency-funded services.
+Its [documentation](<https://kycnot.me/docs>) explains listing verification, privacy and trust scores, and community reviews.
+Individual service pages can include quoted contractual clauses, changes to policies, and operational warnings.
+For example, its [SporeStack review](<https://kycnot.me/service/sporestack>) flags maintenance mode and restricted signup, illustrating why a service's privacy attributes and its suitability for a new deployment need separate consideration.
+
+##### Bitcoin-VPS
+
+[Bitcoin-VPS](<https://bitcoin-vps.com/>) maintains a substantial list of cryptocurrency-accepting hosting providers, including resellers and domain services.
+Entries record company and server locations, payment processors, and notes about signup requirements, Tor policies, and other operational details.
+Country codes and keywords make the page searchable, although it is a manually maintained list rather than a resource-and-price comparison engine.
+It is useful for broad discovery; accepting Bitcoin alone does not establish the identity or registration arrangement we want.
+
+##### NoKYCApps
+
+[NoKYCApps](<https://nokycapps.com/>) provides separate [VPS](<https://nokycapps.com/vps/>) and [domain](<https://nokycapps.com/domains/>) comparisons, with filters for payment currencies, account requirements, and onion access.
+Listings distinguish identity-check policies and show when their information was checked.
+Its domain overview separates ordinary WHOIS privacy from the stronger registrant-of-record model.
+The [published methodology and funding explanation](<https://nokycapps.com/about/>) describe how it researches listings and labels sponsorship and affiliate links.
+
+##### nokyc.watch
+
+[nokyc.watch](<https://nokyc.watch/c/hosting>) offers a smaller hosting catalogue with filters for identity-check policies, currencies, Tor access, and listing status.
+Its [methodology](<https://nokyc.watch/about>) distinguishes routine document-free access from circumstances where a service may request verification.
+Availability timestamps and community contributions can help identify candidates, but a website answering a check does not establish that a new server can be ordered successfully.
+It is a supplementary discovery source, with the provider's current terms and actual ordering process still worth checking.
