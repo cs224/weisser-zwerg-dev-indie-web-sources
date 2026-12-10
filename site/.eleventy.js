@@ -17,6 +17,7 @@ module.exports = function(eleventyConfig) {
 
     eleventyConfig.addPlugin(pluginRss);
     eleventyConfig.addPlugin(pluginSyntaxHighlight);
+    eleventyConfig.addWatchTarget('./identity.yaml');
 
     // https://github.com/JordanShurmer/eleventy-plugin-toc
     const pluginTOC = require('eleventy-plugin-nesting-toc');

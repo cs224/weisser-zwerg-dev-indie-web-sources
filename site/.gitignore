@@ -94,6 +94,7 @@ modules.xml
 *.tgz
 node_modules/
 .tmp/
+.build/
 dist
 .firebase
 main.css

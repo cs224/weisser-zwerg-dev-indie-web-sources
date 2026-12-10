@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ author.display_name }} – All identities</title>
+    <style>
+{{ css | safe }}
+    </style>
+</head>
+<body class="h-card">
+    <header class="masthead">
+        <img class="u-photo" src="{{ logo }}" width="64" height="64" alt="">
+        <h1 class="p-name">{{ author.display_name }}</h1>
+    </header>
+
+    <main>
+        {% if author.biography %}
+        <p class="p-note">{{ author.biography }}</p>
+        {% endif %}
+
+        {% for section in cardSections %}
+        <section>
+            <h2>{{ section.title }}</h2>
+            <ul>
+                {% for ref in section.references %}
+                <li>
+                    {% set prefix = ref.links.length and ref.links[0].label and ref.links[0].label != ref.label %}
+                    {% if prefix or not ref.links.length %}{{ ref.label }}{% endif %}
+                    {% for link in ref.links %}
+                    {% set profile = ref.key in ['nostr', 'hive', 'github', 'x'] or (ref.key == 'keybase' and loop.first) %}
+                    {% set classes = {'website': 'u-url u-uid', 'email': 'u-email', 'openpgp': 'u-key'} %}
+                    {% if prefix or not loop.first %}· {% endif %}
+                    <a href="{{ link.url }}"{% if profile %} class="u-url" rel="me"{% elif classes[ref.key] and loop.first %} class="{{ classes[ref.key] }}"{% endif %}>{{ link.label or (ref.label if loop.first else link.url) }}</a>
+                    {% endfor %}
+                    {% if ref.value and ref.value != ref.label %}
+                    <code class="identifier">{{ ref.value }}</code>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endfor %}
+    </main>
+</body>
+</html>

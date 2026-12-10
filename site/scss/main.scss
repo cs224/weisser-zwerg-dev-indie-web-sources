@@ -4,7 +4,7 @@
 @use "./webmentions";
 
 .headline {
-  font-weight: bold; color: #336699;
+  font-weight: bold; color: $headline-color;
 }
 
 .headlinewhite {
@@ -12,11 +12,11 @@
 }
 
 a {
-  color: #ff9900;
+  color: $link-color;
 }
 
 .bg-black {
-  background-color: #000000 !important;
+  background-color: $masthead-background !important;
 }
 
 .utterances {

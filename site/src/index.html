@@ -10,16 +10,19 @@ keywords: "technology, computer-science, artificial-intelligence, machine-learni
 </div>
 <div class="row">
     <ul>
-        <li><a rel="me authn" href="https://github.com/cs224">Github</a></li>
-        <li><a rel="me" href="https://twitter.com/cs2243">Twitter</a></li>
-        <li><a rel="me" href="mailto:cs224@weisser-zwerg.dev">cs224@weisser-zwerg.dev</a></li>
-        <li><a rel="me" href="https://keybase.io/cs224">keybase.io</a></li>
+        {% for link in identity.homepageLinks %}
+        <li><a rel="{{ link.rel | escape }}" href="{{ link.href | escape }}">{{ link.label | escape }}</a></li>
+        {% endfor %}
     </ul>
+</div>
+<div class="d-inline-block border-start border-3 border-primary bg-light px-3 py-2">
+    <a class="headline" href="{{ identity.identity_card.url | escape }}">All identities</a>
+    <span class="d-block small text-body-secondary">Bookmark this link to find my current sites, profiles, and contact details.</span>
 </div>
 
 <div class="mt-4 d-flex align-items-center gap-2 flex-nowrap">
     <span class="headline">Newsletter</span>
-    <a href='https://www.specificfeeds.com/widgets/emailSubscribeEncFeed/UjdodTE1a2JWRDlraXlyR3JKcVhJTmVWWmpDZmpPT2c3NElkL3I0bmsvL1hZaHlRUmNXem5JZlVVQmhScHNOVnJSVk42U2Z5eGkveVBjdHo5OE9vdHZUa09ydVpudzcrZkdzbitrckFUZ0tnZEFEOURsSXhjMkpsUzVockZSUUN8Y25oRnRic1ZmZklCQnJkQU5rTUhwMmg0SDZuemZxUmlTUDBKSEFFVUxTTT0=/OA==' target='_blank'><img src='https://www.specificfeeds.com/theme/classic/images/25X25/25X25_f10.png' width='25' height='25' style='border: none;'/></a>
+    <a class="small" href="https://follow.it/weisserdzwerg" target="_blank" rel="noopener">Subscribe on follow.it</a>
 </div>
 
 <!-- Begin SpecificFeeds Subscription Form  https://www.specificfeeds.com/weisserdzwerg?subParam=followPub -->

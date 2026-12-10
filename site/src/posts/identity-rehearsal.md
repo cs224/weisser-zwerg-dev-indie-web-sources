@@ -1,0 +1,537 @@
+---
+layout: "layouts/post-with-toc.njk"
+title: "A Publishing Identity Rehearsal: Building a Presence Step by Step"
+description: "I use my existing identity to rehearse publishing under a pen name and give readers one place to find my work if a website or profile disappears."
+seodescription: "Set up Nostr and Hive profiles, publish a website through IPFS and conventional hosting, and give readers a stable identity card on Arweave."
+creationdate: 2026-12-10
+keywords: pen name, pseudonymity, independent publishing, Nostr, Hive, IPFS, IPNS, ENS, DNSLink, Namefi, Arweave, ArNS
+date: 2026-12-10
+tags: ['post']
+---
+
+## Rationale
+
+In [Identity Revisited](../identity-revisited/), I explored what establishing and maintaining a publishing presence involves.
+Here I will work through the actual tasks, using `weisser-zwerg.dev` as if I were setting it up today.
+This existing presence is readily connected to me; the rehearsal will also help me clean up and extend it.
+
+We will start with [Nostr](../publishing-nostr-basics/), without payments, a cryptocurrency wallet, or a blockchain.
+From there, we will add a website, publish it through conventional hosting and as a CAR archive on IPFS, and connect the profiles and names through which readers can find me.
+A public persona YAML file and a small [linktr.ee](https://linktr.ee/)-style identity directory will bring those presences together and lay the groundwork for a future [POSSE](https://indieweb.org/POSSE) workflow.
+
+Each step will focus on what to do and how to check the result.
+I will link to the earlier articles for detailed explanations and introduce more involved tools and services as we need them.
+
+## Before We Start: What a Serious Setup Would Require
+
+**This walkthrough is a toy example for learning the publishing workflow.**
+A persona that needs stronger separation from its author's everyday identity should establish that separation before creating accounts, funding wallets, or registering names.
+
+1. **Separate the working environment.**
+   Use the [dedicated workstation described in Identity Revisited](../identity-revisited/#a-workstation-that-makes-separation-practical), with its own browser state, credentials, recovery arrangements, and backups.
+   Always use the chosen privacy route for browsing, wallet connections, DNS, and publishing commands, and use a VPN kill switch or similar mechanism to block direct internet access if that route fails.
+2. **Separate browser state and wallet credentials.** Create a dedicated Brave profile and use its Tor windows for browsing and account registration from the outset.
+   Brave blocks wallet access in Tor windows, so use an ordinary window in that profile for wallet operations only after verifying that both browser and wallet traffic follow the external privacy route described below.
+   Create a fresh wallet for the persona with its own recovery phrase and a [shielded ZEC account](../bip39-bip32-key-derivation/#a-positive-surprise:-cake’s-shielded-zcash-in-brave).
+   Keep everyday logins and browsing in the everyday profile to limit [correlation between logged-in sessions and other private activity](../digital-civil-rights-networking-i/#a-word-of-caution).
+   This is also why I favour [separate network routes for individual tabs, as supported by Orivon](../digital-civil-rights-nextcloud-i/#orivon:-a-web3-browser-with-integrated-nym-mixnet-routing).
+3. **Choose a funding route.** Buy ZEC through a KYC exchange and withdraw to your everyday wallet's shielded account; if only transparent withdrawals are available, receive and shield the funds there first.
+   Then make a fully shielded transfer within the same shielded pool to the persona wallet, operated through its protected environment.
+
+   > Earning cryptocurrency, for example [NYM node rewards](../digital-civil-rights-networking-i/#nym-mixnet:-operating-your-own-nym-node), provides another funding route, with hosting payments and reward addresses to account for.
+
+4. **Convert funds for the chosen services.** [Brave Wallet's NEAR Intents integration](https://brave.com/blog/near-intents/) supports swaps from shielded ZEC into ETH and SOL.
+
+   * Use ETH on Ethereum for the [ENS App](https://support.ens.domains/en/articles/17133064-which-tokens-and-networks-can-i-pay-with), which swaps it to USDC for registration, and retain some ETH for later record changes.
+   * The [ar.io Console](https://docs.ar.io/build/guides/working-with-arns/buy-manage-arns-console) can use SOL on Solana to buy credits for an ArNS name; SOL also pays fees for managing it. My [cross-chain swaps article](../cross-chain-swaps/) explains the underlying mechanisms.
+
+> **Caveat: Brave Wallet in Tor windows.** Brave [explicitly blocks wallet access in Tor windows](https://github.com/brave/brave-core/blob/v1.100.62/browser/brave_wallet/brave_wallet_context_utils.cc), even when wallet access is enabled for ordinary private windows.
+> Its [review warns about linking private and ordinary sessions by reusing a wallet address](https://github.com/brave/brave-core/pull/21756#discussion_r1479095836).
+> With a fresh persona wallet used **only through Tor**, I find that blanket restriction unhelpful; it should be configurable.
+>
+> An alternative is to use ordinary windows in the dedicated profile and route browser and wallet traffic through an external SOCKS5 proxy, such as my [docker-nymvpn-socks5 project](https://github.com/cs224/docker-nymvpn-socks5).
+> This uses NymVPN in place of Tor, with the same rule of using the chosen route consistently.
+> The proxy is opt-in: verify that DNS, wallet, and swap requests use it too, and block direct fallback separately.
+
+> [Shielded transfers](https://zips.z.cash/zip-0315) reduce the public transaction trail, but may not make [backward cross-correlation](../digital-civil-rights-networking-i/#a-word-of-caution) impossible.
+> The complete arrangement needs validation before relying on it for anonymity.
+
+**For this rehearsal, I will use my everyday wallet.**
+The links it creates to me are part of this toy example.
+
+## Setting Up our Publishing Identity
+
+### Nostr
+
+We will start by setting up a Nostr identity and public profile.
+The [Nostr walkthrough](../publishing-nostr-basics/) provides the background and detailed commands; here we will apply them to this persona.
+
+> Nostr alone may cover your publishing needs. You can publish both short notes and long-form articles through free public relays, without running a website or paying for hosting.
+
+#### Install the Command-Line Tools
+
+This rehearsal uses [nak v0.22.3](https://github.com/fiatjaf/nak/releases/tag/v0.22.3) for the Nostr operations.
+We will keep its executable in `~/tmp/identity-rehearsal/nostr/bin/`, with separate `bin/` directories for other platforms as we introduce them.
+The examples assume that `curl` and `jq` are available as shared system tools.
+
+On **Linux x86-64**, download the release binary, verify its checksum, and install it:
+
+```bash
+(
+  set -e -o pipefail
+  install -d -m 700 "$HOME/tmp/identity-rehearsal"
+  install -d -m 755 "$HOME/tmp/identity-rehearsal/nostr/bin"
+  nak_download="$(mktemp)"
+  trap 'rm -f "$nak_download"' EXIT
+
+  curl -fL https://github.com/fiatjaf/nak/releases/download/v0.22.3/nak-v0.22.3-linux-amd64 -o "$nak_download"
+  printf '2eb9a16f86c865275983459b2c705d22d5dfbcf527026a279449cbf204d164fe  %s\n' "$nak_download" | sha256sum --check
+  install -m 755 "$nak_download" "$HOME/tmp/identity-rehearsal/nostr/bin/nak"
+)
+```
+
+Add the directory to the front of your `PATH` and check which executable is selected:
+
+```bash
+export PATH="$HOME/tmp/identity-rehearsal/nostr/bin:$PATH"
+command -v nak
+nak --version
+```
+
+The path should point into the rehearsal directory, and the version should be `v0.22.3`.
+For Bash, add the same `export PATH=...` line to `~/.bashrc` to make it available in future terminals.
+Add the other platforms' `bin/` directories in the same way as we introduce their tools.
+
+#### Create a Nostr Identity
+
+A [Nostr identity](../publishing-nostr-basics/#create-a-key-pair-and-derive-its-public-identity) starts with a key pair.
+The secret key authorizes publication; the public key identifies the author.
+Generate the key locally and save it in a private directory alongside `bin/`:
+
+```bash
+nostr_key_dir="$HOME/tmp/identity-rehearsal/nostr/keys"
+(
+  set -e -o pipefail
+  set -o noclobber
+  umask 077
+  install -d -m 700 "$nostr_key_dir"
+
+  nak key generate > "$nostr_key_dir/identity.hex"
+  nak key public < "$nostr_key_dir/identity.hex" > "$nostr_key_dir/identity.pubkey.hex"
+  nak encode npub < "$nostr_key_dir/identity.pubkey.hex" > "$nostr_key_dir/identity.npub"
+  cat "$nostr_key_dir/identity.npub"
+)
+```
+
+The output is your public identifier, beginning with `npub1`.
+
+> `identity.pubkey.hex` contains the same public key in hexadecimal; both forms can be shared.
+
+The `noclobber` setting makes the block refuse to overwrite existing files.
+
+**`identity.hex` contains the unencrypted secret key.**
+Keep it private and out of Git, and back it up securely before publishing.
+These commands run locally.
+
+For one-off tasks such as completing a profile, I recommend using graphical interfaces in this rehearsal.
+The nos2x browser signer holds the secret key in the extension; web clients request your public key and signatures.
+
+1. **Install nos2x.** Open your persona's Brave or Chrome browser profile and install [nos2x from the Chrome Web Store](https://chromewebstore.google.com/detail/nos2x/kpgefcfmnafjgpblomihpgmejjdanjjp).
+2. **Import the identity you just created.** Right-click the extension icon and open **Options**. Open `~/tmp/identity-rehearsal/nostr/keys/identity.hex` in a local text editor, copy its 64 hexadecimal characters into nos2x's **private key** field, and click **save**.
+3. **Connect to Primal.** Visit [Primal](https://primal.net/), choose the browser-extension login option, and approve the connection request in nos2x. We will use Primal for short notes and conversations: microblogging.
+4. **Connect to YakiHonne.** Visit [YakiHonne](https://yakihonne.com/) in the same browser profile, choose extension login, and approve its request in nos2x. We will use YakiHonne for long-form articles.
+5. **Choose your relays.** In YakiHonne's settings, open the content-relay configuration. Add these addresses with both **reading and writing** enabled, save the list, and approve the signing request in nos2x:
+
+   * `wss://relay.damus.io`
+   * `wss://nos.lol`
+   * `wss://nostr.mom`
+
+   This is the starter set from the [longer walkthrough](../publishing-nostr-basics/#select-a-few-relays); `nos.lol` and `nostr.mom` currently advertise the same operator key.
+   Check Primal's **Settings → Network** and add any missing addresses there too, then check both clients' relay connection indicators.
+6. **Complete your public profile.** Use either client's profile editor to set your name, display name, picture, and biography, plus your website if you already have one. Save the changes and approve the signing request in nos2x. Check that both clients use the `npub` saved in `identity.npub`.
+
+Both clients use the same Nostr identity, and the profile information is published through Nostr.
+
+> You can open my public profile on
+> [Primal](https://primal.net/p/npub1aetd7ckmj9ptefjqkgc4sanss06dqezwmttd7vcxeekd8r3fmg5s94m4ac),
+> [YakiHonne](https://yakihonne.com/profile/nprofile1qqswu4klvtdezs4u5eqtyv2cwecg8axsv38d44klxvrvumxn3c5a52gat2dlt), or
+> [Nosta](https://nosta.me/npub1aetd7ckmj9ptefjqkgc4sanss06dqezwmttd7vcxeekd8r3fmg5s94m4ac).
+>
+> `npub1aetd7ckmj9ptefjqkgc4sanss06dqezwmttd7vcxeekd8r3fmg5s94m4ac`
+
+The [earlier walkthrough](../publishing-nostr-basics/#publish-the-profile-settings) provides the equivalent profile setup with `nak` for readers who want the command-line details.
+
+### Hive
+
+Hive requires an existing account to [register a new account on the blockchain](../publishing-hive-basics/#an-account-must-be-created-by-another-account).
+For this rehearsal, I recommend [HiveDex signup](https://hivedex.io/signup), the service I used successfully to create `@cs224`.
+The signup currently quotes **US$0.49**, payable in cryptocurrencies including ETH, USDC, USDT, and SOL.
+This step therefore needs the funded wallet described above, with enough funds for the purchase and the payment network's fees.
+
+1. **Register an account.** Follow the HiveDex signup wizard, choose an available account name, and pay from your wallet. Use the exact currency, network, and amount specified at checkout.
+2. **Back up your credentials.** Save the master password and the owner, active, posting, and memo keys securely before leaving the wizard.The [key roles explained in the Hive walkthrough](../publishing-hive-basics/#several-authorities-instead-of-one-all-powerful-key) describe what each one permits.
+3. **Set up Hive Keychain.** Install the browser extension through the [official Hive Keychain website](https://hive-keychain.com/) in your persona's browser profile. Set a local unlock password, add your Hive account name, and import its **posting private key** for publishing. Add the active key only when a financial or account-management operation requires it.
+4. **Connect to the applications.** Open [PeakD](https://peakd.com/) and [Hive Blog](https://new.hive.blog/), choose their Keychain login options, and approve the requests in the extension. Use the same Hive account name in both.
+5. **Complete your public profile.** Use the graphical profile settings to add your display name, picture, biography, and website if you have one. Review and approve the requested updates through Keychain.
+
+PeakD and Hive Blog are two interfaces to the same Hive account and publications.
+You can see my account as [@cs224 on PeakD](https://peakd.com/@cs224) or [@cs224 on Hive Blog](https://new.hive.blog/@cs224).
+The [full Hive walkthrough](../publishing-hive-basics/) covers account creation, keys, Resource Credits, and command-line publishing in more detail.
+
+### E-mail
+
+A dedicated mailbox gives your persona its own contact address.
+[Proton Mail offers a free plan](https://proton.me/mail/pricing) with a normal `@proton.me` address.
+To set one up through its [Tor onion service](https://proton.me/blog/tor-encrypted-email):
+
+1. **Open the official onion site.** In your persona's Brave profile, open a **Private Window with Tor** and use the onion link in [Proton's Tor setup instructions](https://proton.me/support/tor-setup).
+2. **Create a free account.** Stay on the onion service, select the **Free** plan, and choose a username for your persona and a unique password. [Proton's account-creation guide](https://proton.me/support/create-a-free-email-account-address) explains the signup steps.
+3. **Preserve access.** Save the Recovery Kit securely and set your persona's display name. Continue using the mailbox through Brave's Tor windows and keep its login and recovery arrangements separate from your everyday accounts.
+
+> Proton may require [human verification](https://proton.me/support/human-verification), and Tor users are more likely to be offered only email or SMS verification.
+
+I have not created a separate Proton account for this rehearsal; I will use my existing **`cs224@weisser-zwerg.dev`** address.
+
+### Publish the Website via IPFS
+
+We can publish the site to IPFS and share it through a gateway by CID or IPNS name before setting up a DNS domain of our own.
+
+With ENS, we can even give the same site a memorable name such as `weisser-zwerg.eth` and share it at [weisser-zwerg.eth.limo](https://weisser-zwerg.eth.limo/).
+
+#### Filebase
+
+We will use [Filebase's free plan](https://filebase.com/free/) as the IPFS storage and pinning service for our website releases.
+In your persona's Brave profile, open the [signup page](https://console.filebase.com/signup), enter your persona's details, the email address chosen above, and a unique password, then choose **Sign up with Email**.
+Follow the confirmation link Filebase sends to that address to open the Filebase Console.
+No credit card is required; [Filebase's signup guide](https://filebase.com/docs/get-started/sign-up) covers the details.
+
+I already have a Filebase account and will reuse it for this rehearsal.
+
+##### API Access and CAR Upload
+
+We will use the [S3 CAR import already tested in the Flux/IPFS article](../publishing-flux-basics/#car-upload).
+In the Filebase Console, create or select an **IPFS bucket**; when creating one, leave **Import Source** at **None**.
+Then open [Access Keys → S3 API](https://console.filebase.com/keys) and copy the **Access token** and **Secret key**.
+These are the credential pair used by the upload below.
+
+Prepare a private curl configuration outside Git, then open it in a local text editor:
+
+```bash
+install -d -m 700 "$HOME/.config/filebase"
+touch "$HOME/.config/filebase/ipfs.curl"
+chmod 600 "$HOME/.config/filebase/ipfs.curl"
+```
+
+Enter your credentials in that file:
+
+```text
+aws-sigv4 = "aws:amz:us-east-1:s3"
+user = "YOUR_FILEBASE_ACCESS_TOKEN:YOUR_FILEBASE_SECRET_KEY"
+```
+
+Once we have built a CAR containing the website directory, including `index.html` and its assets, the upload will look like this.
+Run it from the directory containing `site-v1.car` and replace the bucket name below with your own.
+Use a new CAR filename for each release, such as `site-v1.car`, then `site-v2.car`, so earlier uploads remain available:
+
+```bash
+filebase_bucket="YOUR_IPFS_BUCKET"
+filebase_car="site-v1.car"
+filebase_sha256=$(sha256sum "$filebase_car" | cut -d ' ' -f 1)
+
+curl --disable --config "$HOME/.config/filebase/ipfs.curl" \
+  --fail-with-body --silent --show-error \
+  --header "x-amz-content-sha256: $filebase_sha256" \
+  --header 'Content-Type: application/vnd.ipld.car' \
+  --header 'x-amz-meta-import: car' \
+  --upload-file "$filebase_car" \
+  --dump-header site-upload.headers \
+  "https://s3.filebase.com/$filebase_bucket/$filebase_car"
+```
+
+The **`x-amz-meta-import: car`** header is essential: it imports the archive's blocks and exposes the website directory.
+The returned **`x-amz-meta-cid`** header, saved in `site-upload.headers`, should match the CAR's directory root.
+Open that CID through a gateway, for example `https://ipfs.filebase.io/ipfs/ROOT_CID/`.
+For this gateway path, the site's asset and navigation links must resolve relative to that directory; the earlier article contains the complete working example and verification steps.
+
+Optionally, route the upload through the [NymVPN SOCKS5 proxy described earlier](https://github.com/cs224/docker-nymvpn-socks5) by adding `--proxy socks5h://127.0.0.1:1090` to the curl command.
+The `socks5h` scheme also sends hostname resolution through the proxy.
+
+#### Adding IPFS to our Website Deployment
+
+We extended our existing website's build and deployment commands.
+From the [project](https://github.com/cs224/weisser-zwerg-dev-indie-web-sources)'s `site/` directory, we can now build, create a CAR, and upload it to Filebase:
+
+```bash
+npm run build
+npm run car
+FILEBASE_IPNS_LABEL= npm run deploy:ipfs
+```
+
+`npm run car` packages `dist/` into `.build/releases/site-vYYYYMMDDTHHMMSS.car`, using a UTC timestamp.
+This directory is ignored by Git.
+`npm run deploy:ipfs` uploads the latest CAR using the credentials prepared above and checks that Filebase returns its root CID.
+The empty label skips the IPNS update while we set up the name.
+
+For the complete workflow, use:
+
+```bash
+npm run deploy
+```
+
+This builds once, creates the CAR, deploys to Firebase, and uploads to Filebase.
+
+> Once we set up the IPNS name and credentials in the next section, `npm run deploy` will also point the name at the new CID.
+
+In `deploy.config.sh`, `DEPLOY_WEBSITE` and `DEPLOY_IPFS` independently enable the two targets.
+Both default to `true` for this rehearsal; set either to `false` to skip that target.
+The [project README](https://github.com/cs224/weisser-zwerg-dev-indie-web-sources/blob/master/site/README.md#deploy-to-firebase-and-filebase) covers configuration, credentials, and the individual commands.
+
+> **Browse the release before setting up ENS.** Filebase's `/ipfs/<CID>/` path gateway puts the site in a subdirectory, so links like `/css/main.css` and `/posts/identity-rehearsal/` go to the gateway's root.
+>
+> Open [our release by CID on inbrowser.link](https://bafybeid5mklzksz4cv6prjvttfejrwdlt2gxdvsvm3gulyu7ap53cin5ti.ipfs.inbrowser.link/) (`https://bafybeid5mklzksz4cv6prjvttfejrwdlt2gxdvsvm3gulyu7ap53cin5ti.ipfs.inbrowser.link/`) instead. The CID is part of the hostname, so the site opens at `/` and those links resolve within it. The [Flux article explains how the service worker retrieves the files in your browser](../publishing-flux-basics/#why-ipfs.io-and-dweb.link-now-use-the-browser).
+
+#### IPNS: A Stable Address for our Website
+
+A changed website build has a new IPFS CID.
+[IPNS (InterPlanetary Name System)](https://docs.ipfs.tech/concepts/ipns/) gives us a stable name whose target we can update.
+
+The CAR contains one website snapshot. A separate signed IPNS record points to that snapshot's CID and includes a sequence number and an expiry.
+The IPNS name comes from the signing key's public key, so each release can have its own CID while the name stays the same.
+
+For this rehearsal we will use [Filebase's managed IPNS service](https://filebase.com/docs/ipfs/ipns-names), which includes one name on the free plan.
+Filebase creates the signing key for our name. Once the name exists, each release takes two steps:
+
+1. **Upload the CAR.** Filebase imports and pins the website. Check that the returned root CID matches the one from our local build.
+2. **Update the IPNS name.** Send the verified CID to the Filebase Names API. Filebase signs a new record pointing to `/ipfs/NEW_CID` and publishes it to the [IPFS distributed hash table (DHT)](https://docs.ipfs.tech/concepts/dht/#ipns-records), where gateways can look it up.
+
+With our own key we could sign the record as soon as we knew the CID. We publish it after the upload so readers can retrieve the new release as soon as the name points to it.
+
+We will set our ENS name's content hash to `ipns://IPNS_NAME` once. That record can stay the same across releases.
+
+```text
+weisser-zwerg.eth → IPNS name → current IPFS CID → website files
+```
+
+> **Alternative: point ENS directly to IPFS.** We could set the [ENS content hash](https://support.ens.domains/en/articles/17452873-add-a-decentralised-website-to-your-name) to `ipfs://CID`. Each release with a new CID would then require another ENS transaction, signed by our wallet and paid for with gas.
+> In our setup, the ENS record keeps pointing to the same IPNS name. The deploy script can update that name's target with a Filebase API call, so routine releases need neither a wallet interaction nor a gas fee.
+
+Filebase [renews and republishes the record](https://filebase.com/blog/unveiling-names-a-dive-into-ipns-on-filebase/) between releases.
+Caches can briefly continue to resolve the name to the previous CID.
+
+##### Set Up an IPNS Name in Filebase
+
+Have the `IPFS root CID` printed by the upload-only command above ready. Filebase's Names API accepts the same access key and secret we use for the CAR upload. It takes the pair as a Base64-encoded Bearer credential. See the [Platform API authentication docs](https://filebase.com/docs/platform-api/overview#authentication).
+
+**In the console**, open **Names → Create Name**. Enter a label such as `weisser-zwerg` and paste the uploaded root CID. Let Filebase generate the key, then save the name. If you already have a name for the site, use that entry. See the [Filebase console walkthrough](https://filebase.com/blog/unveiling-names-a-dive-into-ipns-on-filebase/#creating-a-new-ipns-name).
+
+Save the label for API updates and the public IPNS name (usually starting with `k51`) for ENS. To check that the name resolves, open `https://ipfs.filebase.io/ipns/IPNS_NAME/index.html` with your public name substituted and confirm you get the expected homepage. Allow a little time for the first record to propagate.
+
+> **Browse the current release by IPNS.** [Open our IPNS name on inbrowser.link](https://k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h.ipns.inbrowser.link/) (`https://k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h.ipns.inbrowser.link/`). The name is part of the hostname, so root-relative links work here too. This URL stays the same as we point the name at new releases, even before we connect it to ENS.
+
+**Prepare the CLI credentials once.** Run this in Bash on Linux to convert the access key pair from `ipfs.curl` into a reusable `ipns.curl` file.
+
+```bash
+(
+  set +x
+  set -e -o pipefail
+  umask 077
+  filebase_bearer=$(
+    awk -F '"' '/^[[:blank:]]*user[[:blank:]]*=/ && $2 ~ /^[^:]+:.+$/ { printf "%s", $2; exit }' "$HOME/.config/filebase/ipfs.curl" | base64 -w 0
+  )
+  if [[ -z "$filebase_bearer" ]]; then
+    echo 'Expected user = "ACCESS_KEY:SECRET_KEY" in ipfs.curl.' >&2
+    exit 1
+  fi
+  printf 'header = "Authorization: Bearer %s"\n' "$filebase_bearer" >| "$HOME/.config/filebase/ipns.curl"
+)
+```
+
+Keep `ipns.curl` private and outside Git. Its Base64 value contains the same credentials as `ipfs.curl`. After rotating the credentials in `ipfs.curl`, rerun this command to regenerate `ipns.curl`.
+
+**Check the API credentials.** This read-only request verifies that `ipns.curl` works. The `network_key` in the response should match the public IPNS name shown in the console.
+
+```bash
+curl --disable --config "$HOME/.config/filebase/ipns.curl" --fail-with-body --silent --show-error https://api.filebase.io/v1/names
+```
+
+##### Point the IPNS Name at a New Release
+
+To try the update manually, upload the new CAR with `FILEBASE_IPNS_LABEL= npm run deploy:ipfs` and use the verified `IPFS root CID` it prints. Set `filebase_label` to the label saved in the Filebase console and replace `YOUR_NEW_ROOT_CID` with that CID.
+
+```bash
+filebase_label=weisser-zwerg
+filebase_cid=YOUR_NEW_ROOT_CID
+
+(
+  set -e
+  filebase_payload=$(jq -nc --arg cid "$filebase_cid" '{cid: $cid}')
+  curl --disable --config "$HOME/.config/filebase/ipns.curl" --fail-with-body --silent --show-error \
+    --request PUT --header 'Content-Type: application/json' --data "$filebase_payload" \
+    --write-out 'HTTP %{http_code}\n' "https://api.filebase.io/v1/names/$filebase_label"
+)
+```
+
+A successful [Filebase update](https://filebase.com/docs/ipfs/ipns-names#update-a-name) returns `HTTP 204` with an empty body. Use the read-only request above to check the new `cid`. The `network_key` stays the same, and gateways may briefly serve the previous release from cache.
+
+##### Automate the IPNS Update
+
+Set `FILEBASE_IPNS_LABEL` in `deploy.config.sh` to the label from the Filebase console. `npm run deploy` and `npm run deploy:ipfs` then use `ipns.curl` to update the IPNS name once Filebase confirms the uploaded CAR's root CID.
+
+For a release already uploaded to Filebase, use `npm run deploy:ipns -- UPLOADED_ROOT_CID` to update the name directly. See the [project README](https://github.com/cs224/weisser-zwerg-dev-indie-web-sources/blob/master/site/README.md#update-the-filebase-ipns-name) for configuration details.
+
+#### Connect the ENS Name
+
+In the [ENS App](https://app.ens.domains/), connect the wallet that should own the name, search for an available `.eth` name, choose a registration term, and approve the payment in your wallet. I reused `weisser-zwerg.eth` from the [Flux article's ENS walkthrough](../publishing-flux-basics/#ens-names), which covers the record change and gateway checks in more detail.
+
+Open the name and choose **Edit Profile → Advanced → Edit records here → Content hash**. Enter `ipns://` followed by the public IPNS name from Filebase. For `weisser-zwerg.eth`, I used this value.
+
+```text
+ipns://k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h
+```
+
+Preview and publish the change, then approve the Ethereum transaction in your wallet. After it confirms, check [weisser-zwerg.eth.limo](https://weisser-zwerg.eth.limo/).
+
+> **Allow about five minutes.** [eth.limo caches ENS lookups](https://eth-limo.gitbook.io/documentation/introduction/what-is-eth.limo/gateway-basics#caching), so it may keep serving the previous release briefly after the transaction confirms.
+
+The site now displays and navigates as it does on Firebase. `eth.limo` serves it at the hostname's root, so paths starting with `/` resolve within the site.
+
+#### Your Website Is Live
+
+Congratulations! You now have a public website for your publishing persona.
+Readers can find your work under your chosen pen name through conventional hosting or through ENS and IPFS.
+You can keep sharing the same ENS address as you publish new releases.
+
+### Add a DNS Name
+
+#### Namefi
+
+We used [Namefi](https://namefi.io/) to register `weisser-zwerg.net` as a conventional DNS domain and hold it as an NFT. The [Flux article](../publishing-flux-basics/#namefi) explains how Namefi combines the two.
+
+##### Register the Domain and Receive the NFT
+
+Sign in with the persona's wallet, add an available domain to the cart, and choose the wallet and network that should receive the NFT. I chose **Base**, an Ethereum layer 2 that uses ETH for gas.
+
+> **NFSC (Namefi Service Credits)** works like [Turbo credits in the Arweave walkthrough](../publishing-arweave-ario-basics/#turbo). You top up a prepaid balance and spend it on Namefi services such as domain registration and renewal. **Add NFSC** lets you top up with crypto. Namefi also documents [charging a saved credit card for a registration order](https://docs.namefi.io/docs/openapi/orders/registerDomain).
+
+My NFSC balance was zero. In **Add NFSC**, I used ETH on Ethereum mainnet to buy $13 in credits, then paid the $12.52 registration order with those credits. The checkout let me choose the top-up network separately from the NFT's receiving network.
+
+Once the order showed **Completed**, **Manage → General → Ownership** displayed the token ID and a link to the [NFT on BaseScan](https://basescan.org/nft/0x0000000000cf80E7Cf8Fa4480907f692177f8e06/55572852188261673770965641403204602226444121542064273125314710632774156460239). I selected **Base** in MetaMask and used **NFTs → Import NFT** with the contract address and token ID from BaseScan.
+
+##### Verify an Email Address to Manage DNS
+
+I was able to register the domain with my wallet identity alone.
+To edit DNS records, nameservers, or DNSSEC, though, Namefi asked me to provide and verify an email address.
+I used `cs224@weisser-zwerg.dev`.
+
+> You could use the persona's `@proton.me` address from the [email setup](#e-mail) section earlier.
+
+Namefi's nameservers were already authoritative for the domain.
+Its DNS editor supports the usual website and mail records, so we can use its hosted DNS for this rehearsal.
+
+##### Add DNSLink
+
+Under **Manage → DNS records → + → TXT Record**, create a record named `_dnslink`.
+Leave the TTL at its default and enter `dnslink=/ipns/IPNS_NAME` as the value, substituting the same public IPNS name we used for ENS.
+Check the record through a public resolver.
+
+```bash
+dig @1.1.1.1 +short TXT _dnslink.weisser-zwerg.net
+```
+
+I opened [weisser--zwerg-net.ipns.inbrowser.link](https://weisser--zwerg-net.ipns.inbrowser.link/) and confirmed that the site loads.
+The gateway gives the site its own hostname, so root-relative paths such as `/posts/` resolve within the site.
+[DNSLink](https://docs.ipfs.tech/concepts/dnslink/) and ENS both follow the same IPNS name, so a single IPNS update publishes each release through both routes.
+
+##### Add an A Record for the Website
+
+Add `weisser-zwerg.net` as a custom domain at your web host so it can serve the site with an HTTPS certificate for that name.
+In Namefi, open **Manage → DNS records** and replace the parking `A` record at `@` with the IPv4 address your host provides.
+
+I used [Firebase Hosting's custom-domain setup](https://firebase.google.com/docs/hosting/custom-domain) to connect `.net` to the site that already serves `weisser-zwerg.dev`.
+[weisser-zwerg.net](https://weisser-zwerg.net/) now works over HTTPS.
+Namefi serves both the `A` record for the web host and the `_dnslink` TXT record for IPFS.
+
+#### Unstoppable Domains as an Alternative
+
+I used Unstoppable Domains for [a `.brave` name in the Flux article](../publishing-flux-basics/#unstoppable-domains:-.brave).
+The interface suggested that you could use Unstoppable Domains for conventional `.com` or `.net` domains much as we used Namefi.
+I left that setup untested in this rehearsal.
+
+Its [DNS editor](https://support.unstoppabledomains.com/support/solutions/articles/48001248014-how-to-update-dns-records) supports `A` and `TXT` records, so the same web-hosting and `_dnslink` setup should work with its default nameservers.
+You can also [delegate to your own or another provider's nameservers](https://support.unstoppabledomains.com/support/solutions/articles/48001255156).
+
+These reports may help if you want to give it a try.
+
+* [Andrew Allemann's test drive](https://domainnamewire.com/2025/08/19/test-driving-unstoppable-domains-as-a-domain-registrar/) covers registering `.com` names.
+* [NameMaxi's partner walkthrough](https://blog.namemaxi.com/blog/transfer-unstoppable-domains-to-own-wallet) covers moving a tokenized DNS name to a wallet you control.
+
+#### FreeDNS
+
+I used [FreeDNS](https://freedns.afraid.org/) to set up a hostname for my [Nym node](<../digital-civil-rights-networking-nym-node-operator-guide-2026/#research-and-select-a-virtual-private-server-(vps)-provider>).
+The [free signup](https://freedns.afraid.org/signup/?step=2) asks for a name and an email address. You activate the account by email, with no KYC check.
+
+For this rehearsal, you could pick a free subdomain from the [shared registry](https://freedns.afraid.org/domain/registry/). A shared hostname depends on its parent domain's owner keeping the domain available.
+If you already own a domain, you can also delegate its DNS to FreeDNS and add the `A` and `_dnslink` TXT records there.
+
+#### Managed Reverse Proxy
+
+A managed reverse proxy can give us a public HTTPS hostname such as `penname.provider.example` and forward requests to a web host or an IPFS gateway.
+The provider handles DNS and HTTPS for that name. Readers keep the same address in their browser even if we change the upstream.
+
+A managed proxy fits this rehearsal if the persona can sign up for and operate it pseudonymously, for example with a wallet login or a dedicated email address.
+I left these services untested in this rehearsal and include them here as options to explore.
+
+For readers, [Encrypted Client Hello (ECH)](https://www.rfc-editor.org/rfc/rfc9849.html) encrypts the requested hostname in the TLS handshake.
+On a shared proxy, an outside observer sees the proxy's IP address and a common public name. The proxy still knows which site to serve.
+This requires ECH support at both ends and encrypted DNS to keep the lookup private.
+The [shared-gateway example in the Reverse Nextcloud article](<../censorship-resistant-reverse-nextcloud-for-identity-free-publishing/#extensions-(optional)>) explores that idea in more detail.
+
+* [Cloudflare Workers](https://developers.cloudflare.com/workers/examples/respond-with-another-site/) can fetch an upstream site and serve it on a [`workers.dev` hostname](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). Cloudflare also documents [ECH for its proxied DNS zones](https://developers.cloudflare.com/ssl/edge-certificates/ech/).
+* [Vercel](https://vercel.com/kb/guide/can-i-use-a-proxy-on-top-of-my-vercel-deployment) provides a `vercel.app` hostname and proxies external origins through rewrites. It [enables ECH selectively](https://vercel.com/changelog/encrypted-client-hello-now-supported-on-vercel-cdn) for domains managed by Vercel DNS.
+* [Netlify](https://docs.netlify.com/manage/routing/redirects/rewrites-proxies/#proxy-to-another-service) can proxy an upstream with a `200` rewrite on its [included HTTPS hostname](https://docs.netlify.com/manage/domains/secure-domains-with-https/https-ssl/). ECH support for that hostname remains unverified.
+
+For ECH, check the `HTTPS` DNS record for the exact hostname you plan to share. An `ech=` parameter advertises the configuration to browsers.
+
+### Publish the Website via Hosting
+
+Conventional hosting comes later in this walkthrough because serving the site under our own hostname takes some DNS setup.
+We first need a DNS name we can manage, then we need to point its records to the web host and configure HTTPS for that hostname.
+
+In this rehearsal, I used the existing Firebase Hosting site and [connected `weisser-zwerg.net`](#add-an-a-record-for-the-website) through Namefi DNS.
+With `DEPLOY_WEBSITE=true`, `npm run deploy` publishes the build to Firebase.
+
+The [FluxCloud walkthrough](../publishing-flux-basics/#learning-flux-nginx-by-foot) shows how I served a static website with nginx.
+You can also run nginx on a VPS rented through one of the [hosting intermediaries described in that article](../publishing-flux-basics/#privacy-through-intermediaries).
+
+## Publish an Identity Card (LinkTree)
+
+The identity card gives readers one stable address for the persona.
+It lists where I publish and how to reach me.
+If a website, profile, or contact address changes or stops working, readers can return to the card to find the current links.
+
+Both the homepage and the card read from `site/identity.yaml`.
+Under `references`, each entry can have a copyable `value` and a list of browser links. For example, Nostr has one public key and links to Primal, YakiHonne, and Nosta.
+`homepage.identities` selects the short **My Web Identities** list. Each entry uses its first link.
+`identity_card.sections` groups the references on the card and sets their display order.
+
+From the `site` directory, run `npm run identity:card` and open `.build/identity-card/index.html` to preview the card. The HTML file includes its CSS and logo.
+
+1. Open the [upload page in the AR.IO Console](https://console.ar.io/upload) and sign in. Drop `.build/identity-card/index.html` onto the page and upload it. When it finishes, click **Copy TX ID**. At 18.1 KiB, the card fits within Turbo’s [105 KiB free-upload limit](../publishing-arweave-ario-basics/#check-whether-the-free-allowance-covers-the-uploads) if you have allowance left.
+2. In the same console, [set the ArNS undername](../publishing-arweave-ario-basics/#prepare-the-record-in-the-console). Under `weisser-zwerg`, I entered `linktree` as the undername, selected **Arweave**, and pasted the copied ID into **Target**.
+
+The homepage’s **All identities** link now opens the live card at [`linktree_weisser-zwerg.ar.io`](https://linktree_weisser-zwerg.ar.io/). When the contact details change, upload the rebuilt card and point the same undername to its new ID. Readers keep their bookmark.
+
+## Conclusion
+
+A Nostr profile is enough to start publishing notes and articles under a pen name.
+For readers who prefer an ordinary HTML website, we can publish the same pages through an IPFS gateway, a conventional web host, or both.
+
+On IPFS, ENS gives readers a name they can remember, [`weisser-zwerg.eth`](https://weisser-zwerg.eth.limo/), and IPNS lets us update the site behind it with each release.
+I used a wallet for ENS and an email address for Filebase. The [wallet-based Filecoin setup from the earlier walkthrough](../publishing-flux-basics/#filecoin) at [pin.filecoin.cloud](https://pin.filecoin.cloud/) could let us pin the site without giving the storage provider an email address.
+
+For conventional hosting under our own domain, we need DNS records that point readers to the web host.
+I registered `weisser-zwerg.net` through Namefi with my wallet. To edit its DNS records, the only additional detail Namefi asked me for was a verified email address. I could have used one belonging to the pen name.
+
+The [identity card on Arweave](https://linktree_weisser-zwerg.ar.io/) gives readers one address to bookmark for all of these routes. If a host goes away or I move to a different social platform, I can update the card and readers can still find me.
+
+I used an identity already linked to me. If your pen name needs to stay separate from your everyday identity, set up its own working environment before you create the first key or account.

@@ -1,0 +1,126 @@
+# Public persona data for the homepage and standalone identity card.
+schema_version: 2
+
+author:
+  byline: cs224
+  display_name: Weisser Zwerg
+  biography: I am writing about my experiences around software development, computer science and technology in general.
+  profile_image: https://weisser-zwerg.dev/android-chrome-256x256.png
+
+identity_card:
+  status: planned
+  arns_name: linktree_weisser-zwerg
+  url: https://linktree_weisser-zwerg.ar.io/
+  sections:
+    - title: Read and subscribe
+      references: [website, ens, ipns, rss]
+    - title: Profiles
+      references: [nostr, hive, github, x, keybase]
+    - title: Contact
+      references: [email, matrix, openpgp]
+    - title: Other names
+      references: [arns, unstoppable]
+
+# The homepage uses the first link of each selected reference.
+references:
+  website:
+    label: Main website
+    links:
+      - url: https://weisser-zwerg.dev/
+
+  ens:
+    label: ENS gateway
+    value: weisser-zwerg.eth
+    links:
+      - url: https://weisser-zwerg.eth.limo/
+
+  ipns:
+    label: IPNS gateway
+    value: k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h
+    links:
+      - url: https://k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h.ipns.inbrowser.link/
+
+  rss:
+    label: RSS feed
+    links:
+      - url: https://weisser-zwerg.dev/feed/feed.xml
+
+  arns:
+    label: ArNS
+    value: weisser-zwerg
+    links:
+      - url: https://weisser-zwerg.ar.io/
+
+  unstoppable:
+    label: Unstoppable Domains
+    value: weisser-zwerg.brave # Used in the earlier IPFS experiment.
+    links:
+      - label: Website in Brave
+        url: https://weisser-zwerg.brave/
+
+  nostr:
+    label: Nostr
+    value: npub1aetd7ckmj9ptefjqkgc4sanss06dqezwmttd7vcxeekd8r3fmg5s94m4ac
+    links:
+      - label: Primal
+        url: https://primal.net/p/npub1aetd7ckmj9ptefjqkgc4sanss06dqezwmttd7vcxeekd8r3fmg5s94m4ac
+      - label: YakiHonne
+        url: https://yakihonne.com/profile/nprofile1qqswu4klvtdezs4u5eqtyv2cwecg8axsv38d44klxvrvumxn3c5a52gat2dlt
+      - label: Nosta
+        url: https://nosta.me/npub1aetd7ckmj9ptefjqkgc4sanss06dqezwmttd7vcxeekd8r3fmg5s94m4ac
+
+  hive:
+    label: Hive
+    value: "@cs224"
+    links:
+      - label: PeakD
+        url: https://peakd.com/@cs224
+      - label: Hive Blog
+        url: https://new.hive.blog/@cs224
+
+  github:
+    label: GitHub
+    links:
+      - url: https://github.com/cs224
+
+  x:
+    label: X
+    links:
+      - url: https://x.com/cs2243
+
+  keybase:
+    label: Keybase
+    links:
+      - url: https://keybase.io/cs224
+      - label: Website proof
+        url: https://weisser-zwerg.dev/keybase.txt
+
+  email:
+    value: cs224@weisser-zwerg.dev
+    links:
+      - url: mailto:cs224@weisser-zwerg.dev
+
+  matrix:
+    label: Matrix
+    value: "@cs224:matrix.org"
+    links:
+      - url: "https://matrix.to/#/%40cs224%3Amatrix.org"
+
+  openpgp:
+    label: OpenPGP public key
+    value: F36904E28046C71B98BBDCB0585A9D74C7321723
+    links:
+      - url: "https://weisser-zwerg.dev/.well-known/openpgpkey/hu/jsij89suen4p9cb3n3j97i5migbdxfn1?l=cs224"
+
+homepage:
+  # Selected references, in display order.
+  identities:
+    - ref: github
+      rel: [me, authn]
+    - ref: x
+      rel: [me]
+    - ref: email
+      rel: [me]
+    - ref: keybase
+      label: keybase.io
+      rel: [me]
