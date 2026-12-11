@@ -1,6 +1,6 @@
 # Defaults for npm run deploy. Environment variables override these settings.
 DEPLOY_WEBSITE="${DEPLOY_WEBSITE:-true}"
-DEPLOY_IPFS="${DEPLOY_IPFS:-true}"
+DEPLOY_IPFS="${DEPLOY_IPFS:-false}"
 
 # An existing Filebase IPFS bucket. Keep credentials in the private curl file.
 FILEBASE_BUCKET="${FILEBASE_BUCKET:-delightful-purple-lark}"

@@ -573,3 +573,19 @@ npm run qa
 By default, the command uses `../weisser-zwerg-dev-indie-web-sources/site/dist/` and reads the IPNS name from the sibling site's `identity.yaml` to form the `.ipns.inbrowser.link` URL.
 Use the `dist/` from the release you published. To check another site or a specific CID, pass the build directory and gateway URL with `--dist` and `--url`.
 The report gives separate totals for HTML and images, lists any failing URLs, and exits with a nonzero status if a check fails.
+
+### Bootstrapping E-Mail
+
+Namefi asks for a verified email address before we can edit DNS.
+If we want our permanent mailbox to use that same domain, we need a separate inbox to receive the first verification message.
+For a pen name separate from our everyday identity, the sequence could look like this.
+
+1. **Get a private starter inbox.** Try the [Proton signup through Tor](#e-mail).
+   If verification would require using our everyday email or phone number, we could arrange a receive-only mailbox through a [privacy-focused intermediary](../publishing-flux-basics/#privacy-through-intermediaries).
+   The service needs a way to sign up without the inbox we are trying to obtain.
+2. **Set up mail on our own domain.** Use the starter inbox to verify the Namefi account.
+   Then run a mail server such as [Mailu](../digital-civil-rights-mailu/) on a VPS that permits SMTP and point the domain's `MX` record in Namefi DNS at that server.
+3. **Move the account email.**
+   Test sending and receiving at the new address before switching the verified Namefi email.
+   Keep access to the starter inbox until the switch is confirmed.
+   Keep a recovery route outside the new domain so that we can still reach the registrar if our own DNS or mail server goes down.
