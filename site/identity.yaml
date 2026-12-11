@@ -13,13 +13,13 @@ identity_card:
   url: https://linktree_weisser-zwerg.ar.io/
   sections:
     - title: Read and subscribe
-      references: [website, ens, ipns, rss]
+      references: [website, pinner, ens, unstoppable, dnslink, ipns, ipns_pinner, rss]
     - title: Profiles
       references: [nostr, hive, github, x, keybase]
     - title: Contact
       references: [email, matrix, openpgp]
     - title: Other names
-      references: [arns, unstoppable]
+      references: [arns]
 
 # The homepage uses the first link of each selected reference.
 references:
@@ -28,17 +28,37 @@ references:
     links:
       - url: https://weisser-zwerg.dev/
 
+  pinner:
+    label: Pinner hosting
+    links:
+      - label: weisser-zwerg.pinned.site
+        url: https://weisser-zwerg.pinned.site/
+      - label: pinner.weisser-zwerg.dev
+        url: https://pinner.weisser-zwerg.dev/
+
   ens:
     label: ENS gateway
     value: weisser-zwerg.eth
     links:
       - url: https://weisser-zwerg.eth.limo/
 
+  dnslink:
+    label: DNSLink
+    value: weisser-zwerg.dev
+    links:
+      - url: https://weisser--zwerg-dev.ipns.inbrowser.link/
+
   ipns:
-    label: IPNS gateway
+    label: IPNS (Filebase)
     value: k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h
     links:
       - url: https://k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h.ipns.inbrowser.link/
+
+  ipns_pinner:
+    label: IPNS (Pinner)
+    value: k51qzi5uqu5diseu25fbl4ll6fokoah2gv602g0148s3d10o345045kiskahak
+    links:
+      - url: https://k51qzi5uqu5diseu25fbl4ll6fokoah2gv602g0148s3d10o345045kiskahak.ipns.inbrowser.link/
 
   rss:
     label: RSS feed
@@ -53,7 +73,7 @@ references:
 
   unstoppable:
     label: Unstoppable Domains
-    value: weisser-zwerg.brave # Used in the earlier IPFS experiment.
+    value: weisser-zwerg.brave
     links:
       - label: Website in Brave
         url: https://weisser-zwerg.brave/

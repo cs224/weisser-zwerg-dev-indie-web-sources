@@ -222,12 +222,18 @@ touch "$HOME/.config/filebase/ipfs.curl"
 chmod 600 "$HOME/.config/filebase/ipfs.curl"
 ```
 
-Enter your credentials in that file:
+Enter your credentials and optional proxy settings in that file.
 
 ```text
 aws-sigv4 = "aws:amz:us-east-1:s3"
 user = "YOUR_FILEBASE_ACCESS_TOKEN:YOUR_FILEBASE_SECRET_KEY"
+proxy = "socks5h://127.0.0.1:1090"
+noproxy = ""
 ```
+
+These lines use the [NymVPN SOCKS5 proxy described earlier](https://github.com/cs224/docker-nymvpn-socks5).
+The `socks5h` scheme sends hostname resolution through the proxy, and `noproxy = ""` overrides any proxy exclusions from the environment.
+If you want to skip this proxy, put a `#` at the start of both the `proxy` and `noproxy` lines.
 
 Once we have built a CAR containing the website directory, including `index.html` and its assets, the upload will look like this.
 Run it from the directory containing `site-v1.car` and replace the bucket name below with your own.
@@ -252,9 +258,6 @@ The **`x-amz-meta-import: car`** header is essential: it imports the archive's b
 The returned **`x-amz-meta-cid`** header, saved in `site-upload.headers`, should match the CAR's directory root.
 Open that CID through a gateway, for example `https://ipfs.filebase.io/ipfs/ROOT_CID/`.
 For this gateway path, the site's asset and navigation links must resolve relative to that directory; the earlier article contains the complete working example and verification steps.
-
-Optionally, route the upload through the [NymVPN SOCKS5 proxy described earlier](https://github.com/cs224/docker-nymvpn-socks5) by adding `--proxy socks5h://127.0.0.1:1090` to the curl command.
-The `socks5h` scheme also sends hostname resolution through the proxy.
 
 #### Adding IPFS to our Website Deployment
 
@@ -328,25 +331,28 @@ Save the label for API updates and the public IPNS name (usually starting with `
 
 > **Browse the current release by IPNS.** [Open our IPNS name on inbrowser.link](https://k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h.ipns.inbrowser.link/) (`https://k51qzi5uqu5djn5fjj8jnitaddicz2jj92z3jmejmm1mmwkj39055qjoa5jj9h.ipns.inbrowser.link/`). The name is part of the hostname, so root-relative links work here too. This URL stays the same as we point the name at new releases, even before we connect it to ENS.
 
-**Prepare the CLI credentials once.** Run this in Bash on Linux to convert the access key pair from `ipfs.curl` into a reusable `ipns.curl` file.
+**Generate `ipns.curl` from `ipfs.curl`.** Run this in Bash on Linux to derive the Bearer header and copy the `proxy` and `noproxy` lines, including commented-out lines.
 
 ```bash
 (
   set +x
   set -e -o pipefail
   umask 077
+  filebase_config="$HOME/.config/filebase/ipfs.curl"
   filebase_bearer=$(
-    awk -F '"' '/^[[:blank:]]*user[[:blank:]]*=/ && $2 ~ /^[^:]+:.+$/ { printf "%s", $2; exit }' "$HOME/.config/filebase/ipfs.curl" | base64 -w 0
+    awk -F '"' '/^[[:blank:]]*user[[:blank:]]*=/ && $2 ~ /^[^:]+:.+$/ { printf "%s", $2; exit }' "$filebase_config" | base64 -w 0
   )
   if [[ -z "$filebase_bearer" ]]; then
     echo 'Expected user = "ACCESS_KEY:SECRET_KEY" in ipfs.curl.' >&2
     exit 1
   fi
-  printf 'header = "Authorization: Bearer %s"\n' "$filebase_bearer" >| "$HOME/.config/filebase/ipns.curl"
+  filebase_proxy_settings=$(awk '/^[[:blank:]]*(#[[:blank:]]*)?(proxy|noproxy)[[:blank:]]*=/' "$filebase_config")
+  printf 'header = "Authorization: Bearer %s"\n%s\n' "$filebase_bearer" "$filebase_proxy_settings" >| "$HOME/.config/filebase/ipns.curl"
 )
 ```
 
-Keep `ipns.curl` private and outside Git. Its Base64 value contains the same credentials as `ipfs.curl`. After rotating the credentials in `ipfs.curl`, rerun this command to regenerate `ipns.curl`.
+Keep `ipns.curl` private and outside Git. Its Base64 value contains the same credentials as `ipfs.curl`.
+Make credential and proxy changes in `ipfs.curl`, then rerun the command to regenerate `ipns.curl`.
 
 **Check the API credentials.** This read-only request verifies that `ipns.curl` works. The `network_key` in the response should match the public IPNS name shown in the console.
 
@@ -589,3 +595,158 @@ For a pen name separate from our everyday identity, the sequence could look like
    Test sending and receiving at the new address before switching the verified Namefi email.
    Keep access to the starter inbox until the switch is confirmed.
    Keep a recovery route outside the new domain so that we can still reach the registrar if our own DNS or mail server goes down.
+
+### Pinner
+
+After getting the Filebase setup working, I tried Pinner as a second place to pin the same CAR.
+
+[Pinner](https://pinner.xyz/) is an IPFS pinning and static website hosting service from [Lume Web](https://lumeweb.com/).
+Its [IPFS pins are backed by Sia](https://pinner.xyz/pin/), a decentralized storage network.
+
+> [Filebase also used Sia for its IPFS pins](https://filebase.com/blog/introducing-support-for-ipfs-backed-by-decentralized-storage/) before retiring the integration in 2023.
+
+I use Pinner alongside Filebase to pin the same CAR. Each release keeps the same IPFS CID across both services, and readers can retrieve it from either provider.
+
+#### Wallet Sign-In Without KYC
+
+I opened the [Pinner dashboard](https://account.pinner.xyz/) and signed in with MetaMask.
+I got 10 GB of free storage using just my wallet, without providing an email address or going through an identity check (KYC).
+
+> **MetaMask session expiry.** In my test, the dashboard session expired about 30 seconds after sign-in.
+> See [the bug report](https://github.com/LumeWeb/portal-plugin-dashboard/issues/357) for the reproduction steps and timing.
+
+#### Pin the Same CAR on Pinner
+
+Start with the CAR already uploaded to Filebase. A second pin gives that release another provider while keeping its CID.
+In the dashboard, open [My Account → API Keys](https://account.pinner.xyz/account/api-keys) and create a key. Prepare a private curl file for it.
+
+```bash
+install -d -m 700 "$HOME/.config/pinner"
+(umask 077; touch "$HOME/.config/pinner/ipfs.curl")
+chmod 600 "$HOME/.config/pinner/ipfs.curl"
+```
+
+Add these lines to the file and replace `YOUR_PINNER_API_KEY` with your key.
+
+```text
+header = "Authorization: Bearer YOUR_PINNER_API_KEY"
+proxy = "socks5h://127.0.0.1:1090"
+noproxy = ""
+```
+
+Put a `#` at the start of both proxy lines if you want to skip this proxy.
+
+> I used curl to control the SOCKS5 proxy and hostname resolution through this file.
+> The [HTTP API](https://ipfs.pinner.xyz/swagger/) covers these steps directly, so **the Pinner CLI and SDK are optional**.
+
+The [website project's README](https://github.com/cs224/weisser-zwerg-dev-indie-web-sources/blob/master/site/README.md#deploy-a-car-to-pinner) covers the implementation and deployment switches.
+
+Run the examples from the project's `site/` directory in the same Bash session. Replace the CAR filename with yours. The upload should return the same root CID that `npm run car` printed.
+
+```bash
+set -o pipefail
+pinner_api=https://ipfs.pinner.xyz
+pinner_curl() {
+  curl --disable --config "$HOME/.config/pinner/ipfs.curl" --silent --show-error --fail-with-body "$@"
+}
+
+car=.build/releases/YOUR_RELEASE.car
+cid=$(pinner_curl --form "file=@$car;type=application/vnd.ipld.car" "$pinner_api/api/upload" | jq -er '.CID')
+printf '%s\n' "$cid"
+
+pinner_curl --get --data-urlencode "cid=$cid" --data-urlencode 'status=queued,pinning,pinned,failed' "$pinner_api/pins" | jq '.results[] | {cid: .pin.cid, status}'
+```
+
+Wait for the status to be `pinned`. For redundancy alone, you can stop here.
+
+The project's `npm run pinner:car:upload -- CAR_FILE` checks the root CID and waits for pinning.
+To add Pinner to regular deployments for pinning only, set `DEPLOY_PINNER=true` and `PINNER_IPNS_LABEL=`.
+
+#### Create an IPNS Name from a Local Key
+
+Generate the signing key locally and keep a private backup.
+Import a copy into Pinner so it can publish updates.
+The `.pub` file holds the public IPNS name.
+I used a separate name from the one Filebase manages.
+
+```bash
+ipns_label=weisser-zwerg
+npm run ipns:create -- "$ipns_label"
+key_base="${XDG_CONFIG_HOME:-$HOME/.config}/ipns/$ipns_label"
+ipns_name=$(cat "$key_base.pub")
+
+base64 -w 0 "$key_base.key" |
+  jq -Rs --arg name "$ipns_label" '{name: $name, key: .}' |
+  pinner_curl --json @- "$pinner_api/api/ipns/keys" |
+  jq '{id, ipns_name}'
+```
+
+Check that the returned `ipns_name` matches the `.pub` file. Copy the numeric `id` and publish the CID Pinner has pinned.
+
+```bash
+key_id=YOUR_PINNER_KEY_ID
+jq -n --argjson key_id "$key_id" --arg cid "$cid" '{key_id: $key_id, cid: $cid}' |
+  pinner_curl --json @- "$pinner_api/api/ipns/publish"
+```
+
+The response's `value` should be `/ipfs/` followed by the CID.
+For each release, pin the new CAR and publish its new CID with the same key.
+The project's `pinner:ipns:import` and `pinner:ipns:update` commands implement these calls.
+Set `PINNER_IPNS_LABEL` to the local label to have `npm run deploy` update the name after pinning.
+
+#### Create a Site on `pinned.site`
+
+Create a site record with an available label on Pinner's shared domain.
+Point it at the public IPNS name so each future release can use the same HTTPS address.
+
+```bash
+site_label=weisser-zwerg
+jq -n --arg label "$site_label" --arg ipns "$ipns_name" '{
+  platform_domain: "pinned.site",
+  platform_namespace: "icann",
+  label: $label,
+  target_type: "ipns",
+  target_hash: $ipns
+}' | pinner_curl --json @- "$pinner_api/api/websites" |
+  jq '{id, domain, status}'
+```
+
+This puts the [managed reverse proxy idea](#managed-reverse-proxy) from earlier into practice.
+Pinner handles DNS and HTTPS for the hostname and serves the content behind the IPNS name.
+I used [weisser-zwerg.pinned.site](https://weisser-zwerg.pinned.site/).
+To serve a fixed release directly, use `target_type: "ipfs"` and set `target_hash` to the CAR's root CID.
+
+#### Use Your Own DNS Name
+
+Create a second site record with the full hostname you control and the same IPNS target. I kept DNS with my existing provider.
+
+```bash
+site_domain=pinner.weisser-zwerg.dev
+jq -n --arg domain "$site_domain" --arg ipns "$ipns_name" '{
+  domain: $domain,
+  namespace: "icann",
+  target_type: "ipns",
+  target_hash: $ipns,
+  dns_hosting_enabled: false
+}' | pinner_curl --json @- "$pinner_api/api/websites" |
+  jq '{id, domain, gateway_domain, target_hash, validation_record_host, validation_token}'
+```
+
+Use the response to add three DNS records. These example names are relative to the `weisser-zwerg.dev` zone.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| CNAME | `pinner` | The returned `gateway_domain`, which was `ipfs.pub` in my setup |
+| TXT | `_dnslink.pinner` | `dnslink=/ipns/` followed by the returned `target_hash` |
+| TXT | `pinner-verify.pinner` | The full `validation_token` string, at the hostname in `validation_record_host` |
+
+The returned `target_hash` can start with `12D3`. That is the same IPNS name in a different encoding. In Cloudflare, I set the CNAME to **DNS only** so Pinner could serve HTTPS.
+Once the records resolve, replace `YOUR_WEBSITE_ID` with the `id` from the create response and trigger [DNS validation](https://docs.pinner.xyz/hosting/how-to/custom-domains/).
+
+```bash
+site_id=YOUR_WEBSITE_ID
+pinner_curl --request POST "$pinner_api/api/websites/$site_id/validate" |
+  jq '{valid, message}'
+```
+
+When validation returns `valid: true` and HTTPS is ready, open the hostname. I can now reach the same site at [pinner.weisser-zwerg.dev](https://pinner.weisser-zwerg.dev/) and at the `pinned.site` address. One IPNS update advances both.

@@ -20,13 +20,9 @@ cid=$1
 label=$(jq -nr --arg label "$FILEBASE_IPNS_LABEL" '$label | @uri')
 [[ "$label" != . && "$label" != .. ]] || fail 'Invalid Filebase Names label.'
 payload=$(jq -nc --arg cid "$cid" '{cid: $cid}')
-proxy_args=()
-if [[ -n "$FILEBASE_PROXY" ]]; then
-  proxy_args=(--proxy "$FILEBASE_PROXY")
-fi
 
 status=$(curl --disable --config "$FILEBASE_IPNS_CURL_CONFIG" \
-  --silent --show-error --max-time 30 "${proxy_args[@]}" \
+  --silent --show-error --max-time 30 \
   --request PUT --header 'Content-Type: application/json' --data "$payload" \
   --output /dev/null --write-out '%{http_code}' "https://api.filebase.io/v1/names/$label")
 [[ "$status" == 2[0-9][0-9] ]] || fail "Filebase IPNS update for '$FILEBASE_IPNS_LABEL' returned HTTP $status."

@@ -54,44 +54,46 @@ contents of `dist/` at its root, including hidden files and directories such as
 The command packages the existing build without rebuilding or uploading it.
 Build first whenever the sources change. Releases are ignored by Git and kept
 outside `dist/`, so subsequent builds preserve them. Filenames have one-second
-precision; running the command twice within the same second reuses the filename.
+precision. If a filename already exists, rerun the command a second later.
 An unchanged build produces the same root CID even when the CAR filename changes.
 
-### Deploy to Firebase and Filebase
+### Choose deployment targets
 
-Configure the targets in `deploy.config.sh`. Both are enabled for this site:
+Configure Firebase hosting, Filebase, and Pinner independently in
+`deploy.config.sh`. The defaults enable Firebase and leave both IPFS services off.
+Environment variables override those defaults for an individual run.
 
-```bash
-DEPLOY_WEBSITE="${DEPLOY_WEBSITE:-true}"
-DEPLOY_IPFS="${DEPLOY_IPFS:-true}"
-```
-
-Change either default to `false` to disable that target. Environment variables
-override the defaults for an individual run:
-
-```bash
-# Firebase only
-DEPLOY_IPFS=false npm run deploy
-
-# IPFS only
-DEPLOY_WEBSITE=false npm run deploy
-```
-
-With both enabled, run:
+| Setting | Deploys to |
+| --- | --- |
+| `DEPLOY_WEBSITE` | Firebase Hosting |
+| `DEPLOY_FILEBASE` | Filebase IPFS |
+| `DEPLOY_PINNER` | Pinner IPFS |
 
 ```bash
-npm run deploy
+# Firebase and both IPFS services
+DEPLOY_FILEBASE=true DEPLOY_PINNER=true npm run deploy
+
+# Pinner only
+DEPLOY_WEBSITE=false DEPLOY_FILEBASE=false DEPLOY_PINNER=true npm run deploy
 ```
 
-This checks the selected tools and the Filebase credentials file, builds `dist/`
-once, creates a fresh CAR, deploys the website to Firebase, and uploads the latest
-CAR to Filebase, then updates the configured IPNS name. With IPFS disabled, it
-skips CAR creation, upload and the name update. With both targets disabled, it
-does nothing. A failed step stops the command. Any earlier successful
-deployment remains published.
+`DEPLOY_IPFS` still sets the Filebase switch if `DEPLOY_FILEBASE` is unset.
 
-Firebase uses `deploy:website` in `package.json`. Filebase uses the existing IPFS
-bucket named by `FILEBASE_BUCKET` in `deploy.config.sh`. Its private curl
+`npm run deploy` checks the selected tools and credential files and builds
+`dist/` once. When either IPFS service is enabled, it creates one fresh CAR and
+uploads that same file to each selected service. Once those uploads succeed, it
+updates the configured IPNS names. With both IPFS services off, it skips CAR
+creation. With all three targets off, it skips the build and deployment. A failed
+step stops the command. Any earlier successful deployment remains published.
+
+To deploy the existing `dist/` to Firebase directly, use `npm run deploy:website`.
+The standalone deployment commands run independently of the switches for
+`npm run deploy`.
+
+### Deploy a CAR to Filebase
+
+Filebase uses the existing IPFS bucket named by `FILEBASE_BUCKET` in
+`deploy.config.sh`. Its private curl
 configuration defaults to `$HOME/.config/filebase/ipfs.curl` and contains:
 
 ```text
@@ -115,9 +117,7 @@ to Firebase:
 npm run deploy:ipfs
 ```
 
-To deploy the existing `dist/` to Firebase only, use `npm run deploy:website`.
-These individual commands run their target directly, independently of the switches
-for the combined `deploy` command.
+Pass `-- CAR_FILE` to upload a specific archive.
 
 ### Update the Filebase IPNS name
 
@@ -143,8 +143,39 @@ when retrying an IPNS update after a successful CAR upload, pass that CID direct
 npm run deploy:ipns -- UPLOADED_ROOT_CID
 ```
 
-Optionally set `FILEBASE_PROXY=socks5h://127.0.0.1:1090` to route the Filebase
-upload and IPNS update through the [NymVPN SOCKS5 proxy](https://github.com/cs224/docker-nymvpn-socks5).
+### Deploy a CAR to Pinner
+
+Save your Pinner API token in `$HOME/.config/pinner/ipfs.curl` with permissions
+`600`. Set `PINNER_CURL_CONFIG` to use another path.
+
+```text
+header = "Authorization: Bearer YOUR_PINNER_API_TOKEN"
+```
+
+The deploy checks that Pinner has pinned the CAR's root CID. To upload an
+existing archive directly, run `npm run pinner:car:upload -- CAR_FILE`.
+
+Pinner deployments update the IPNS name for the local key label
+`weisser-zwerg` by default. Import the key once with
+`npm run pinner:ipns:import -- weisser-zwerg`. The update uses the
+corresponding public `.pub` file and the Pinner API token. Set
+`PINNER_IPNS_LABEL` to use another imported key, or set `PINNER_IPNS_LABEL=`
+for pinning only.
+
+### Route deployment through a SOCKS5 proxy
+
+To use the [NymVPN SOCKS5 proxy](https://github.com/cs224/docker-nymvpn-socks5),
+add these lines to the `ipfs.curl` file for each IPFS service you use.
+
+```text
+proxy = "socks5h://127.0.0.1:1090"
+noproxy = ""
+```
+
+Put a `#` at the start of both lines to skip this proxy. For Filebase, edit
+`$HOME/.config/filebase/ipfs.curl` and [regenerate `ipns.curl`](src/posts/identity-rehearsal.md#set-up-an-ipns-name-in-filebase)
+to apply the same settings to name updates. Pinner reads
+`$HOME/.config/pinner/ipfs.curl` for both operations.
 
 ## Dependency and security updates
 
