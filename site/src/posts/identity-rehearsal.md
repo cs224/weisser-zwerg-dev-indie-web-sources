@@ -454,6 +454,22 @@ Namefi serves both the `A` record for the web host and the `_dnslink` TXT record
 #### Unstoppable Domains as an Alternative
 
 I used Unstoppable Domains for [a `.brave` name in the Flux article](../publishing-flux-basics/#unstoppable-domains:-.brave).
+
+> The **Manage Website** screen for my `.brave` name only accepts an IPFS hash. To make `weisser-zwerg.brave` follow new releases, I used [Unstoppable Domains' documented method for editing records on-chain](https://docs.unstoppabledomains.com/web3/smart-contracts/quick-start/manage-domain-records).
+> In [PolygonScan → Contract → Write as Proxy](https://polygonscan.com/address/0xa9a6A3626993D487d2Dbda3173cf58cA1a9D9e9f#writeProxyContract), I used `setMany` to clear the two IPFS fields (`dweb.ipfs.hash` and `ipfs.html.value`) and set `browser.redirect_url` to [weisser-zwerg.eth.limo](https://weisser-zwerg.eth.limo/) in one transaction.
+>
+> These are the three fields I entered in `setMany`.
+>
+> ```text
+> keys:    ["browser.redirect_url","dweb.ipfs.hash","ipfs.html.value"]
+> values:  ["https://weisser-zwerg.eth.limo/","",""]
+> tokenId: 91294366195932053140318495695589293207052397514256652138511155194498426680911
+> ```
+>
+> For your own `.brave` name, use its token ID and replace the first value with your destination URL. The two empty strings clear the IPFS records.
+>
+> The redirect works in Brave. The destination already follows our IPNS name, so the usual IPNS update is enough for future releases.
+
 The interface suggested that you could use Unstoppable Domains for conventional `.com` or `.net` domains much as we used Namefi.
 I left that setup untested in this rehearsal.
 
@@ -535,3 +551,25 @@ I registered `weisser-zwerg.net` through Namefi with my wallet. To edit its DNS 
 The [identity card on Arweave](https://linktree_weisser-zwerg.ar.io/) gives readers one address to bookmark for all of these routes. If a host goes away or I move to a different social platform, I can update the card and readers can still find me.
 
 I used an identity already linked to me. If your pen name needs to stay separate from your everyday identity, set up its own working environment before you create the first key or account.
+
+## Appendix
+
+### IPFS Site QA
+
+While testing the `inbrowser.link` gateway, I sometimes saw the homepage load while links to articles returned errors.
+[IPFS Site QA](https://github.com/cs224/ipfs-site-qa) opens the published site in a fresh Chrome session, tries a direct link to a deep page and a click from the homepage, and checks that the local stylesheets load.
+It also retrieves every HTML file and image through the browser gateway and checks that the bytes match the local build.
+
+With Node.js 22 or later and Google Chrome installed, clone the QA project beside the website checkout and run it after deploying.
+
+```bash
+cd ~/workspaces
+git clone https://github.com/cs224/ipfs-site-qa.git
+cd ipfs-site-qa
+npm ci
+npm run qa
+```
+
+By default, the command uses `../weisser-zwerg-dev-indie-web-sources/site/dist/` and reads the IPNS name from the sibling site's `identity.yaml` to form the `.ipns.inbrowser.link` URL.
+Use the `dist/` from the release you published. To check another site or a specific CID, pass the build directory and gateway URL with `--dist` and `--url`.
+The report gives separate totals for HTML and images, lists any failing URLs, and exits with a nonzero status if a check fails.
