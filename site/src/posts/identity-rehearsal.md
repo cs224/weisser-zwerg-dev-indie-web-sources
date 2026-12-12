@@ -1019,3 +1019,52 @@ The operator decides which hostnames can be mapped there.
 
 I'd like to publish the same static build through more than one Blossom server and relay, then see whether two independent gateways can serve it and pick up the next release.
 
+### Other Ideas
+
+I looked for other services that could give a pen-name website a stable HTTPS address.
+I tried Filebase Sites. The remaining options here are based on the providers' documentation.
+
+#### Filebase Sites
+
+In the Filebase console, open **Sites → Create Site**, choose a name, and enter the root CID of a build already pinned in your Filebase account.
+That gave me [weisser-zwerg.myfilebase.site](https://weisser-zwerg.myfilebase.site/).
+
+The form asks for a Filebase-hosted CID. Pasting the existing `k51…` IPNS name produced an error, and pasting the pinned CAR's root CID worked.
+
+> The optional key import takes an IPNS private key you already hold.
+> I left it blank, so Filebase created a separate IPNS name for the Site.
+
+This indicates to me that the Site needs its own [API update](https://filebase.com/docs/ipfs/sites/managing-sites) for each release.
+[Custom domains](https://filebase.com/docs/ipfs/sites/custom-domains) require a paid plan.
+
+#### More Services to Explore
+
+- [statichost.eu](https://www.statichost.eu/docs/git/) builds from a Git repository, including one you host yourself. Its [free plan](https://www.statichost.eu/pricing/) includes HTTPS and a custom domain. A [webhook](https://www.statichost.eu/docs/integrations/webhooks/) can trigger rebuilds.
+- [Neocities](https://neocities.org/) hosts uploaded static files on a `neocities.org` subdomain and has an [upload API](https://neocities.org/api).
+- [Render](https://render.com/docs/redirects-rewrites) supports static-site rewrites to an external URL, which is another way to serve upstream content under a managed hostname.
+- [Arlink](https://docs.ar.io/build/guides/hosting-decentralised-apps/deploying-with-arlink/) builds a Git project and publishes it to Arweave. It can give the site an ArNS undername, with later deploys triggered by Git pushes.
+- [4EVERLAND](https://docs.4everland.org/hositng/hosting-cli) documents deployment from an existing CID or IPNS name. [API access](https://docs.4everland.org/get-started/quick-start-guide/registration) requires on-chain account activation after the trial. I haven't verified a new deployment there.
+- [Pinata](https://docs.pinata.cloud/account-management/limits) can pin HTML on IPFS. Serving it as a website requires a dedicated gateway with a custom domain.
+
+For a Nostr backend, see the [hosted npanel example above](#gateways-and-npanel-serve-the-site). I'd still like to test whether I can bring my own nsite and claim a short hostname there.
+
+#### Shortest Path to a Shareable Link
+
+##### From an Existing HTTP Origin with Bunny
+
+In [Bunny's dashboard](https://bunny.net/docs/cdn/quickstart), create a **Pull Zone**, choose a name, and enter the existing website's URL as the origin.
+Bunny fetches and caches the site and serves it at a URL such as `https://penname.b-cdn.net/`.
+The origin can be [changed via API](https://bunny.net/docs/api-reference/core/pull-zone/update-pull-zone) while readers keep the same URL.
+
+> Continued use requires [billing details](https://bunny.net/privacy/) and has a [monthly minimum](https://bunny.net/pricing/cdn/).
+
+##### From a Local Static Build with Surge
+
+[Surge](https://surge.sh/docs/cli/publishing) can publish the built `dist` directory to a chosen `surge.sh` subdomain on its [free plan](https://surge.sh/pricing).
+The first publish walks you through creating an account. Verify the email address and use the same hostname for future releases.
+
+```bash
+npx surge ./dist penname.surge.sh
+```
+
+Once published, share `https://penname.surge.sh/`. Surge also documents an [HTTP upload API](https://surge.sh/docs/api/deploys) for automation.
