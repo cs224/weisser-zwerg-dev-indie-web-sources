@@ -32,7 +32,7 @@ A persona that needs stronger separation from its author's everyday identity sho
    Always use the chosen privacy route for browsing, wallet connections, DNS, and publishing commands, and use a VPN kill switch or similar mechanism to block direct internet access if that route fails.
 2. **Separate browser state and wallet credentials.** Create a dedicated Brave profile and use its Tor windows for browsing and account registration from the outset.
    Brave blocks wallet access in Tor windows, so use an ordinary window in that profile for wallet operations only after verifying that both browser and wallet traffic follow the external privacy route described below.
-   Create a fresh wallet for the persona with its own recovery phrase and a [shielded ZEC account](../bip39-bip32-key-derivation/#a-positive-surprise:-cake’s-shielded-zcash-in-brave).
+   Create a fresh wallet for the persona with its own recovery phrase and a [shielded ZEC account](../bip39-bip32-key-derivation/#a-positive-surprise:-cake's-shielded-zcash-in-brave).
    Keep everyday logins and browsing in the everyday profile to limit [correlation between logged-in sessions and other private activity](../digital-civil-rights-networking-i/#a-word-of-caution).
    This is also why I favour [separate network routes for individual tabs, as supported by Orivon](../digital-civil-rights-nextcloud-i/#orivon:-a-web3-browser-with-integrated-nym-mixnet-routing).
 3. **Choose a funding route.** Buy ZEC through a KYC exchange and withdraw to your everyday wallet's shielded account; if only transparent withdrawals are available, receive and shield the funds there first.
@@ -538,10 +538,10 @@ Under `references`, each entry can have a copyable `value` and a list of browser
 
 From the `site` directory, run `npm run identity:card` and open `.build/identity-card/index.html` to preview the card. The HTML file includes its CSS and logo.
 
-1. Open the [upload page in the AR.IO Console](https://console.ar.io/upload) and sign in. Drop `.build/identity-card/index.html` onto the page and upload it. When it finishes, click **Copy TX ID**. At 18.1 KiB, the card fits within Turbo’s [105 KiB free-upload limit](../publishing-arweave-ario-basics/#check-whether-the-free-allowance-covers-the-uploads) if you have allowance left.
+1. Open the [upload page in the AR.IO Console](https://console.ar.io/upload) and sign in. Drop `.build/identity-card/index.html` onto the page and upload it. When it finishes, click **Copy TX ID**. At 18.1 KiB, the card fits within Turbo's [105 KiB free-upload limit](../publishing-arweave-ario-basics/#check-whether-the-free-allowance-covers-the-uploads) if you have allowance left.
 2. In the same console, [set the ArNS undername](../publishing-arweave-ario-basics/#prepare-the-record-in-the-console). Under `weisser-zwerg`, I entered `linktree` as the undername, selected **Arweave**, and pasted the copied ID into **Target**.
 
-The homepage’s **All identities** link now opens the live card at [`linktree_weisser-zwerg.ar.io`](https://linktree_weisser-zwerg.ar.io/). When the contact details change, upload the rebuilt card and point the same undername to its new ID. Readers keep their bookmark.
+The homepage's **All identities** link now opens the live card at [`linktree_weisser-zwerg.ar.io`](https://linktree_weisser-zwerg.ar.io/). When the contact details change, upload the rebuilt card and point the same undername to its new ID. Readers keep their bookmark.
 
 ## Conclusion
 
@@ -740,6 +740,12 @@ Use the response to add three DNS records. These example names are relative to t
 | TXT | `_dnslink.pinner` | `dnslink=/ipns/` followed by the returned `target_hash` |
 | TXT | `pinner-verify.pinner` | The full `validation_token` string, at the hostname in `validation_record_host` |
 
+<br>
+
+> **What is `ipfs.pub`?** It is [Pinner's website gateway](https://ipfs.pub/), part of Lume Web's Pinner service.
+> The CNAME resolves `pinner.weisser-zwerg.dev` to the gateway's address. The browser keeps my hostname in the address bar, and Pinner provides its HTTPS certificate.
+> The `_dnslink.pinner` TXT record tells the gateway which IPNS name to serve.
+
 The returned `target_hash` can start with `12D3`. That is the same IPNS name in a different encoding. In Cloudflare, I set the CNAME to **DNS only** so Pinner could serve HTTPS.
 Once the records resolve, replace `YOUR_WEBSITE_ID` with the `id` from the create response and trigger [DNS validation](https://docs.pinner.xyz/hosting/how-to/custom-domains/).
 
@@ -750,3 +756,266 @@ pinner_curl --request POST "$pinner_api/api/websites/$site_id/validate" |
 ```
 
 When validation returns `valid: true` and HTTPS is ready, open the hostname. I can now reach the same site at [pinner.weisser-zwerg.dev](https://pinner.weisser-zwerg.dev/) and at the `pinned.site` address. One IPNS update advances both.
+
+#### Summary
+
+I went looking for a second place to pin my CAR and **found the all-in-one service I wanted for publishing a website under a pen name**.
+
+- **Wallet-only signup.** I signed in with just my wallet, without an email address or KYC.
+- **10 GB of free storage.** That was enough to publish on Pinner without paying for hosting or funding the wallet.
+- **A memorable HTTPS address.** [weisser-zwerg.pinned.site](https://weisser-zwerg.pinned.site/) is as easy to share as [weisser-zwerg.eth.limo](https://weisser-zwerg.eth.limo/), and Pinner handles DNS and HTTPS for the shared hostname.
+- **A custom hostname.** I also set up [pinner.weisser-zwerg.dev](https://pinner.weisser-zwerg.dev/). The same setup could serve a `www` subdomain under a domain I control.
+  If I wanted a separate domain for the pen name, I could register it through [Namefi](#namefi) and use a dedicated email address to verify access to its DNS settings.
+- **A portable IPNS name.** One IPNS update moves both Pinner addresses to the new release.
+  I keep a copy of the signing key so I can publish under the same IPNS name with another compatible service.
+- **A second pin on Filebase.** I can pin the same CAR with both providers and keep the same CID.
+- **curl over SOCKS5.** Once I have an API key, I can manage sites and publish releases with curl through the same SOCKS5 proxy.
+
+> **I could imagine using Pinner just as a [managed reverse proxy](#managed-reverse-proxy).**
+> I could keep the files pinned with another provider or on my own IPFS node and point a Pinner site at their CID or IPNS name.
+> Pinner would handle the public HTTPS address and [fetch the site from IPFS](https://docs.pinner.xyz/hosting/concepts/how-hosting-works/).
+> I used both pinning services in this rehearsal, and I'd like to try this with the CAR pinned only on Filebase.
+
+If I were setting up a pen-name website from scratch again, I'd start with Pinner.
+
+### Handshake
+
+[Handshake](../publishing-flux-basics/#handshake) gives us another DNS root for reaching the same site.
+For this test, I picked `weisser-zwerg.hns` through [Namebase](https://namebase.io/search?q=weisser-zwerg&tld=hns).
+
+#### Before We Start
+
+Handshake is a Bitcoin-style UTXO blockchain with its own coin, HNS.
+Its smart contract-like features come from [covenants](https://hsd-dev.org/protocol/summary.html), rules built into the protocol that constrain how transaction outputs can be spent.
+They handle a fixed set of operations such as auctions, transfers, renewals, and DNS delegation, so the chain can manage a DNS root as well as payments.
+
+- **The name.** The top-level name `.hns` and its DNS delegation live on Handshake. A one-year registration of `weisser-zwerg.hns` is a record in [Namebase's registry](https://namebase.io/faq) under that parent. To acquire a top-level name directly, use a [Handshake auction](https://hsd-dev.org/guides/auctions.html).
+- **The account.** [Namebase signup](https://namebase.io/register) uses an email address and password, followed by a verification code sent to the inbox. I can use an address dedicated to the pen name and manage the domain's DNS from that account.
+- **The payment.** The quote for this name offered HNS on Handshake or BTC on Bitcoin. Paying in HNS takes a Handshake wallet such as [Namebase Wallet](https://namebase.io/wallet). For BTC, I can use [MetaMask's Bitcoin account](https://support.metamask.com/configure/networks/bitcoin/).
+
+#### Register the Name
+
+1. Sign in to Namebase, search for `weisser-zwerg`, choose `.hns`, and select one year. The [quote I checked](https://namebase.io/api/quote?cart=weisser-zwerg.hns) showed a $0.30 first-year promotion and a $3 annual renewal. Check the amounts displayed at checkout.
+2. To pay with MetaMask, select **BTC** before placing the order and send the invoice amount from its Bitcoin account.
+3. Once the payment confirms, open **Domains** to manage the name's DNS records.
+
+> My BTC quote was valid for about two hours, and Namebase said it would issue the name after three on-chain confirmations.
+> That's roughly half an hour if the transaction makes the next block.
+> [Handshake](https://hns.dev/protocol/summary.html) and [Bitcoin](https://developer.bitcoin.org/devguide/payment_processing.html) both target ten minutes per block, so paying in HNS would take about as long at the same confirmation count.
+>
+> At the locked rate of $47,412 per BTC, I sent 633 sats ($0.30) for the registration and paid another 703 sats ($0.33) in Bitcoin network fees. The fee alone was slightly higher than the price of the name.
+> Paying in HNS could save on network fees if you already have HNS. If you need to buy it first, include any exchange and withdrawal fees in the comparison.
+
+After the payment confirmed, Namebase issued `weisser-zwerg.hns` for one year, expiring on December 12, 2027. The dashboard calls this the renewal date. Extending the registration is a [separate purchase](https://namebase.io/faq) at the renewal price.
+
+#### Quick Test in OBIAN
+
+For a quick test, reuse an IPFS release you've already published. [OBIAN's Handshake setup guide](https://obian.ai/domain-setup.html) uses a DNSLink TXT record at the name itself.
+
+1. In Namebase, open **Domains**, select `weisser-zwerg.hns`, and add a **TXT** record. Use `@` as the host to place the record at `weisser-zwerg.hns` itself.
+2. Find the release's root CID in the `X-Ipfs-Roots` header on the Pinner homepage.
+
+   ```bash
+   curl -fsSI https://weisser-zwerg.pinned.site/ | rg -i '^x-ipfs-roots:'
+   ```
+
+   Use that CID in the TXT value. This is the record I used.
+
+   ```text
+   dnslink=/ipfs/bafybeiakgiirllom7p5u7lgew4w7bhkxg46lc2yhgytxd2wimu24fvmndm
+   ```
+
+3. Enter `hns://weisser-zwerg.hns` in [OBIAN](https://obian.ai/docs.html). The prefix tells OBIAN to use Handshake. With the IPFS CID in the record, the site loaded with its styling and images, and the links worked.
+
+> [Standard IPFS DNSLink](https://docs.ipfs.tech/concepts/dnslink/) looks for the TXT record under `_dnslink`, as in `_dnslink.weisser-zwerg.dev`. For this test, OBIAN looks at `weisser-zwerg.hns` itself, so use `@` in Namebase. Handshake DNS can serve the record at either location. The client determines where to look and the TXT value uses the same format in both cases.
+
+Before adding a record, I got **Resolution Failed** in OBIAN. Namebase confirmed that the DNS zone existed and had no address or alias for a parking page. After saving the TXT record, use `dig @a.ns.yeil.org +short TXT weisser-zwerg.hns` to check that Namebase is serving it.
+
+> I first used `dnslink=/ipns/<IPNS-name>` so the name would follow future releases automatically.
+> OBIAN found the homepage, but the styles and profile image were missing and clicking the links did nothing.
+> Opening the IPNS URL directly had the same result.
+>
+> Opening the same release by its IPFS CID worked.
+> [OBIAN renders IPNS in a sandboxed frame](https://obian.ai/docs.html#known-limitations) and uses a regular browser view for IPFS.
+> Switching the TXT record to the CID gave me that same working view through `weisser-zwerg.hns`.
+> To serve a new release at this address, update the TXT record to its new root CID.
+
+> OBIAN keeps its browser source private and uses a [public GitHub repository](https://github.com/ds1/obian) for bug reports and its roadmap.
+> As of now, the latest [public release](https://obian.ai/docs.html#release-notes) was v0.1.22, released on September 25 after several builds in August and September.
+> The tracker has a [closed Linux report about links failing in the sandboxed view](https://github.com/ds1/obian/issues/1), similar to what I saw with IPNS.
+
+#### Try the Name in a Regular Browser
+
+For this test I reused the running nginx container from the [FluxCloud walkthrough](../publishing-flux-basics/#publish-and-verify-the-files). It already serves the demo page over HTTP on port `31080` of each hosting node, so the only change was a DNS record.
+
+1. In Namebase, add an **A** record with host `@` and the public IPv4 address of a running instance. I used `87.62.121.33` from the FluxCloud **Instances** tab. Keep the TXT record for OBIAN.
+2. Set `https://dns.easyhns.com/dns-query` as the browser's custom DNS provider.
+   - In [Chrome](https://easyhns.com/setup/chrome/), open `chrome://settings/security`, enable **Use secure DNS**, and select **Custom** under **Select DNS provider**. [Brave](https://easyhns.com/setup/brave/) has the same setting at `brave://settings/security`.
+   - In [Firefox](https://support.mozilla.org/en-US/kb/dns-over-https), open **Settings → Privacy & Security → DNS over HTTPS** and enter the URL as a custom resolver.
+3. Check that Easy HNS returns the new address.
+
+   ```bash
+   dig @51.24.7.1 +short A weisser-zwerg.hns
+   ```
+
+4. Open [http://weisser-zwerg.hns:31080/](http://weisser-zwerg.hns:31080/). Include `http://` and `:31080` to reach the container directly. I got **Hello from Flux** in both Chrome and Firefox.
+
+> The resolver URL uses **DNS over HTTPS (DoH)**. DNS over TLS (DoT) sends DNS messages directly over TLS, and DNS over QUIC (DoQ) sends them over QUIC. DoH encrypts the lookup to Easy HNS. The request to the Flux test page uses plain HTTP.
+
+> The A record points to one Flux node. If Flux moves the container, update the record with a current instance address. I also tried sending the Handshake hostname to my Firebase and Pinner endpoints. Both redirected to HTTPS on the Handshake hostname, which would need its own certificate. A DNS alias leaves that hostname in the browser's request.
+
+#### Resolve Handshake Names with Pi-hole
+
+I switched from browser-specific settings to [split DNS](../home-server-infrastructure/#split-dns-for-incus-with-systemd-resolved) on my home network. Queries for `.hns` go to [Easy HNS](https://easyhns.com/setup/), and other queries follow the usual DNS path.
+
+1. Add a forwarding rule for the `hns` suffix wherever you manage per-domain DNS routing. My Pi-hole uses dnscrypt-proxy upstream, so I added this to its `forwarding-rules.txt`.
+
+   ```text
+   hns 51.24.7.1:53
+   ```
+
+2. Restart the service that reads the rule and query Pi-hole directly with `dig`. Then repeat the lookup through your usual DNS server. My MikroTik router still returned a cached **NXDOMAIN**, so I cleared the router and workstation DNS caches before retrying.
+
+I removed the custom DNS provider from Chrome. Applications that use my system resolver can now look up `.hns` names with their usual settings.
+
+#### HTTPS for Handshake Names
+
+The Flux demo above uses plain HTTP.
+[Public certificate authorities](https://cabforum.org/working-groups/server/baseline-requirements/requirements/) such as Let's Encrypt require names like ours to resolve through the public DNS root.
+The `.hns` delegation lives in the Handshake root, so both HTTP-01 and DNS-01 run into the same limit.
+
+Handshake sites can use [DANE](https://datatracker.ietf.org/doc/html/rfc6698), short for **DNS-based Authentication of Named Entities**.
+The server presents a self-signed certificate, and a DNSSEC-signed `TLSA` record publishes a fingerprint of its public key.
+For HTTPS on port 443, the record would go at `_443._tcp.weisser-zwerg.hns`.
+A DANE-aware client verifies the signed DNS record and checks that the server presents the matching key.
+My zone is already signed with DNSSEC, and [Namebase supports TLSA records](https://namebase.io/faq).
+
+> The extra setup is on the reader's side.
+> Chrome and Firefox can use a local proxy such as [Fingertip](https://impervious.com/fingertip).
+> The proxy checks DANE, and the browser trusts a CA installed on the reader's device.
+>
+> [Shakescape](https://github.com/handshake-rs/hns-dane-browser-mobile) does the check inside its Android and iOS browser.
+>
+> Its [Chromium extension](https://github.com/handshake-rs/hns-dane-browser-extension/blob/main/docs/setup-application.md) comes with an installer for the desktop helper and its local CA.
+
+The Flux demo shows that the name resolves and the site loads over HTTP.
+For readers using their usual browser settings, the same blog is available over HTTPS at [pinner.weisser-zwerg.dev](https://pinner.weisser-zwerg.dev/).
+
+#### Mint Forever
+
+Namebase offered to mint `weisser-zwerg.hns` as an ERC-721 NFT on Ethereum mainnet that I would hold in my own wallet.
+The `.hns` operator receives a one-time $10 payment in HNS or BTC.
+After payment, you sign the mint under **Minted**, then publish your DNS records in a second Ethereum transaction.
+Both transactions cost gas. Minting is irreversible.
+
+A [HIP-5-aware resolver](https://hsd-dev.org/HIPs/proposals/0005/) looks up the minted name in two hops.
+
+1. On Handshake, the resolver looks up `.hns` and finds its delegation to an Ethereum contract.
+2. On Ethereum, it reads the DNS records for `weisser-zwerg.hns` and returns the answer to the browser.
+
+Minting ends yearly renewals for `weisser-zwerg.hns`.
+Under the [Namebase registry agreement](https://namebase.io/agreement), the `.hns` operator must continue to renew the parent name on Handshake and maintain its delegation to the Ethereum contract.
+If the parent name expires or the delegation is removed, the NFT still exists and the name stops resolving.
+
+The Namebase chat identity follows the NFT and works through a verified wallet that holds it.
+
+#### Handshake Summary
+
+What interests me about Handshake and DANE together is the chance to break our dependence on a single DNS hierarchy.
+Handshake gives us another root for naming sites, and DANE lets those sites authenticate HTTPS through signed DNS records.
+
+If mainstream browsers could validate DANE for Handshake names, choosing a resolver such as Easy HNS could open up an extended internet in the browser people already use.
+They could visit the sites they know alongside sites whose naming and HTTPS trust are anchored in the Handshake root, independently of ICANN.
+
+A community could go further and govern its own top-level domain through a decentralized autonomous organization (DAO).
+The community could set registration rules, choose who operates the registry and nameservers, and fund renewals, with the top-level name and its delegation anchored on the Handshake blockchain.
+
+##### Yggdrasil
+
+[Yggdrasil](https://yggdrasilnetwork.org/implementation) is an IPv6 mesh that runs over existing network connections.
+It routes traffic between nodes and encrypts it end to end.
+A site can listen on a Yggdrasil address, and readers need a route into the mesh to reach it.
+Yggdrasil leaves DNS to other projects.
+
+[ALFIS](https://github.com/Revertron/Alfis) is one such project.
+It maintains its own DNS zones on a blockchain without a currency.
+For example, its `.ygg` zone has [AAAA records for `start.ygg`](https://viewer.alfis.name/domain/start.ygg) that point to Yggdrasil addresses.
+An ALFIS resolver looks up the name, then Yggdrasil carries the connection to the returned address.
+With split DNS, the same device can send `.hns` and `.ygg` queries to their respective resolvers and keep using its usual DNS for other names.
+
+A public DNS name can give the same site a second address.
+Suppose `mesh.example.org` and `start.ygg` both point to the same Yggdrasil IPv6 address.
+Let's Encrypt can issue a certificate for `mesh.example.org` using [DNS-01](https://letsencrypt.org/docs/challenge-types/#dns-01-challenge), which checks a TXT record in public DNS even when the server is reachable only over the mesh.
+The browser [checks the name in the URL](https://datatracker.ietf.org/doc/html/rfc9525#section-6.1.2), so opening `https://start.ygg/` still requires authenticating `start.ygg` itself.
+
+There are two ways to authenticate HTTPS on an alternative name.
+
+- **DANE.** If the naming system can provide a DNSSEC-validated TLSA record, as Handshake can, a DANE-aware client can verify the server's key against that record.
+- **A certificate authority for that namespace.** [ALFIS offers its own CA](https://ca.alfis.name/) for names in its zones. Readers need to trust its root certificate in their browser or operating system. A private CA can even use the [usual ACME challenges](https://smallstep.com/docs/step-ca/acme-basics/) if its validator can query that namespace's DNS or reach the site at that name.
+
+> The same private-CA approach could work for `.hns`. A CA could verify control of a name through Handshake and issue a certificate that browsers accept once readers trust its root.
+> The [ALFIS root certificate](https://ca.alfis.name/roots.pem) limits its scope to ALFIS zones and `.alfis.name`, so a Handshake deployment would need a CA whose scope includes `.hns`.
+
+##### Layer 2 Internet Galaxies
+
+Borrowing the term from blockchains, I picture today's internet as layer 1.
+Its ordinary web uses the ICANN-coordinated DNS root and public certificate authorities.
+The same network connections could carry traffic to other galaxies, each with its own rules for naming sites and deciding how readers can trust them.
+Some could use ordinary IP routing, while others could run on an overlay such as Yggdrasil.
+
+To open a link into one of these galaxies, the browser and operating system would need to handle three things.
+
+- **Resolve the name.** Send the query to the right resolver, such as a Handshake resolver for `.hns` or an ALFIS resolver for `.ygg`.
+- **Reach the site.** Use the device's ordinary internet connection or an overlay route, depending on where the site is hosted.
+- **Authenticate the site.** Use the trust mechanism for that namespace, such as DANE or a certificate authority the browser or reader trusts.
+
+Tor already shows how this can work.
+The [Proton example above](#e-mail) uses a `.onion` link you can open in Tor Browser or [Brave's Private Window with Tor](https://support.brave.app/hc/en-us/articles/360018121491-What-is-a-Private-Window-with-Tor-Connectivity).
+Tor finds and reaches the service over its own overlay network.
+The [onion address encodes the service's public key](https://community.torproject.org/onion-services/overview/), which Tor uses to authenticate the service and establish an end-to-end encrypted connection.
+
+I'd like readers to be able to opt in once and then follow links between these galaxies and the ordinary web in the browser they already use.
+
+### Publish a Website with Nostr
+
+The static files we built for IPFS could also be published as an `nsite`.
+I looked at the protocol and existing gateways for this rehearsal.
+Publishing and updating a site this way would make a good follow-up experiment.
+
+#### nsite Defines the Site
+
+An [nsite manifest](https://github.com/nostr-protocol/nips/blob/master/5A.md) is a signed Nostr event that maps website paths such as `/index.html` to file hashes.
+The author publishes it to relays using their Nostr key.
+A new release can replace the manifest under the same key, so the address based on the author's `npub` can stay the same.
+
+#### Blossom Stores the Files
+
+[Blossom](https://github.com/hzrd149/blossom) is an HTTP protocol for storing and retrieving files by the SHA-256 hash of their contents.
+A Nostr app can upload a photo or video to a Blossom server and include its URL in a post.
+When a server requires authorization, the app can sign an [upload authorization event](https://github.com/hzrd149/blossom/blob/master/buds/11.md) with the user's Nostr key.
+
+An nsite uses the same storage for the individual files in the static build, including HTML, CSS, scripts, and images.
+The relays carry the signed manifest, and the gateway uses the hashes in it to fetch the files from Blossom.
+The same bytes have the same hash on every server, so several Blossom servers can hold copies of a file without changing the manifest's path-to-hash mapping.
+The gateway needs a reachable copy of the manifest and of each file it serves.
+
+#### Gateways and npanel Serve the Site
+
+A gateway turns the manifest and files into an ordinary HTTPS website.
+[nsite.lol](https://nsite.lol/) is a public gateway and a directory of examples.
+It can look up a site by its `npub`, fetch the files from Blossom, and verify their hashes before serving them.
+
+> One example site you can open there is [Lens](https://npub1uylsmy308k63fed4ecq45yynyd5a76uhs80kcxp2dlvmnchdad0svtx0uj.nsite.lol/).
+
+Soapbox's [npanel](https://soapbox.pub/npanel) is a gateway you can run on your own server.
+An operator maps a hostname to an nsite in the dashboard and points the domain's DNS at the server.
+npanel follows the signed manifest, downloads the files to its own disk, and serves them over HTTPS.
+This is close to the [managed reverse proxy](#managed-reverse-proxy) idea above.
+
+The [Shakespeare npanel instance](https://npanel.shakespeare.to/) is an example of someone else running that software.
+The operator decides which hostnames can be mapped there.
+
+#### A Follow-Up Experiment
+
+I'd like to publish the same static build through more than one Blossom server and relay, then see whether two independent gateways can serve it and pick up the next release.
+
