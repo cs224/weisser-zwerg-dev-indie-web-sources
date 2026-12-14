@@ -605,6 +605,7 @@ The group **X25519MLKEM768** combines the established X25519 elliptic-curve exch
 Both contribute a secret to the TLS key derivation.
 The combination is designed to preserve the secrecy of the resulting keys as long as at least one of the two mechanisms remains secure.
 [RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) specifies this group and two related combinations.
+I first came across this group [while setting up Traefik for Mailu](../digital-civil-rights-mailu/#traefik-reverse-proxy).
 
 Backward compatibility comes through TLS's existing negotiation mechanism.
 A client can offer both hybrid and conventional groups, and the server selects a group that both support.
