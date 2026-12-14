@@ -506,12 +506,128 @@ Under that assumption, a 256-bit curve would offer roughly 85 bits of security, 
 That makes moving to a larger curve an interim option to investigate while the post-quantum signature upgrade waits.
 It is a response to an unconfirmed attack, not evidence that larger classical keys are post-quantum safe.
 
-For software signing keys, [OpenSSH already supports ECDSA with 256-, 384-, and 521-bit curves](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/ssh-keygen.1).
-I could generate a new P-384 key pair, install its public key alongside a working login key, and test it before retiring the old credential.
+For software signing keys, [OpenSSH already supports RSA and ECDSA with 256-, 384-, and 521-bit curves](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/ssh-keygen.1).
+I could generate a new RSA-4096 or P-521 key pair, install its public key alongside a working login key, and test it before retiring the old credential.
 The server's host signing key needs a separate change: a larger user login key does not strengthen the server's handshake signature, and neither change upgrades the key exchange.
 
 My [Ed25519 and FIDO2 login keys](../openssh-fido2-hardwarekey/) cannot simply be made longer by changing a size option.
 Ed25519 has a fixed size; changing to another algorithm requires a new key pair.
+
+> That earlier discussion [Why must the private key be smaller than N?](../bip39-bip32-key-derivation/#from-the-seed-to-the-master-key-and-chain-code) explains the curve's fixed group order and private-key range checks using secp256k1 as the example.
+
+> **Signature Schemes as Partial Applications of Higher-Order Functions**
+>
+> In a programming model, I can represent [ECDSA](https://www.rfc-editor.org/rfc/rfc5656.html#section-3) and [EdDSA](https://www.rfc-editor.org/rfc/rfc8032.html#section-3) as higher-order functions.
+> They accept mathematical parameter objects and functions such as a hash function, then return the key-generation, signing, and verification functions for those choices.
+> A named curve parameter set, such as `P384_parameters`, bundles the field, curve equation, generator point, and that point's order.
+> Schematically:
+>
+> ```text
+> ECDSA_P384 = ECDSA(P384_parameters, SHA384, ...)
+> Ed25519    = EdDSA(edwards25519_parameters, SHA512, ...)
+> Ed448      = EdDSA(edwards448_parameters, SHAKE256, ...)
+> ```
+>
+> **ECDSA and EdDSA use different signing and verification procedures.**
+> EdDSA has multiple standardized parameter sets: [Ed25519](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.1) and the larger [Ed448](https://www.rfc-editor.org/rfc/rfc8032.html#section-5.2).
+> Each fixes its own curve, hash function, and other parameters.
+> The ellipses stand for the remaining standardized choices, including encoding rules.
+>
+> For ECDSA, P-256 (`secp256r1`), P-384 (`secp384r1`), and P-521 (`secp521r1`) supply three different sets of curve parameters; [RFC 5656, Appendix A](https://www.rfc-editor.org/rfc/rfc5656.html#appendix-A) lists these names.
+> The [secp256k1 curve in my BIP-32 examples](../bip39-bip32-key-derivation/#the-public-key-primitive) supplies another set, used by Bitcoin with ECDSA and Schnorr signatures.
+> Its parameters differ from P-256 even though both are 256-bit curves.
+>
+> **Partial application** expresses what happens when I fix those choices.
+> Let `Ed25519_parameters` mean the complete fixed set: the edwards25519 curve parameters, SHA-512, encoding rules, and the other choices specified for Ed25519.
+> For the signing operation:
+>
+> ```text
+> Ed25519_sign(private_key, message)
+>     = EdDSA_sign(Ed25519_parameters, private_key, message)
+> ```
+>
+> The mathematical parameters are fixed; the private key and message remain arguments.
+> The cryptographic term is a *parameterized signature scheme*.
+>
+> In OpenSSH, `ssh-keygen -t ecdsa -b 384` selects ECDSA with P-384, using SHA-384 as [specified for this SSH signature type](https://www.rfc-editor.org/rfc/rfc5656.html#section-6.2.1).
+> It generates a new key pair on that curve.
+>
+> **OpenSSH exposes three curve choices for ECDSA, but only Ed25519 for EdDSA.**
+> The SSH protocol [standardizes both `ssh-ed25519` and `ssh-ed448`](https://www.rfc-editor.org/rfc/rfc8709.html#section-3), while [OpenSSH's implementation supports only `ssh-ed25519`](https://www.openssh.org/specs.html).
+> The missing choice is in the implementation; EdDSA already has a larger standardized instance.
+>
+> There is a documented historical reason for this choice.
+> In January 2020, Damien Miller [rejected an Ed448 feature request](https://lists.mindrot.org/pipermail/openssh-bugs/2020-January/021043.html), arguing that a practical break of Ed25519 would likely involve a fundamental cryptanalytic advance or quantum computation and would probably threaten Ed448 too.
+>
+> For these SSH signature types, choosing a size selects a supported parameter set; it does not generate a new curve of an arbitrary size.
+> Ed25519 has no 384-bit size option. Moving to Ed448 would keep the EdDSA signing procedure and select a different parameter set, if the software supported it.
+> Moving from Ed25519 to ECDSA on P-384 instead changes both the signing algorithm and the curve.
+>
+> **More bits do not guarantee stronger cryptography.**
+> In the function model, supplying larger numbers does not establish that the chosen parameters define a hard mathematical problem.
+> Some valid elliptic curves have structures that let an attacker recover a private scalar efficiently from its public point.
+> For example, an anomalous curve has a group order equal to the field prime; known attacks can [transfer its discrete-logarithm problem to an easy problem in another group](https://safecurves.cr.yp.to/transfer.html).
+> A larger field does not remove that structural weakness.
+>
+> **NIST has a history of misleading implementers into trusting unsafe cryptography.**
+> The concrete example is its standardization of [the NSA-developed Dual_EC_DRBG random-number generator](https://livebook.manning.com/book/real-world-cryptography/chapter-8) despite warnings about a possible backdoor.
+> [Kostyuk and Landau's analysis of the Dual EC episode](https://journals.law.harvard.edu/nsj/2022/06/dueling-over-dual_ec_drgb-the-consequences-of-corrupting-a-cryptographic-standardization-process/) describes how NIST's approval encouraged wider trust and adoption.
+> [NIST's own historical account](https://csrc.nist.gov/projects/random-bit-generation/rbg-archive/nist-sp-800-90-historical-information) acknowledges that cryptographers identified the potential weakness during development.
+>
+> With enough observed output from Dual EC, an attacker who knows a secret relationship between its two public points can predict subsequent output, as demonstrated in [research on its exploitation in TLS implementations](https://files.usenix.org/s3fs-public/cdn/sec14-paper-checkoway.pdf#page=2).
+> The trapdoor concerns the generator's construction and parameters; exploiting it does not require recovering arbitrary private keys on the underlying curve.
+> NIST recommended abandoning the generator in 2013 and [removed it from the final revised recommendation in 2015](https://www.nist.gov/news-events/news/2015/06/nist-revises-key-computer-security-publication-random-number-generation).
+>
+> > *Once a liar, always a liar.* After Dual EC, NIST's seal of approval alone no longer earns my trust.
+> > I need transparent parameter generation and independent scrutiny before accepting its recommendations.
+>
+> There was also a separate concern about how the P-curves were generated.
+> [SafeCurves criticizes P-256 and P-384](https://safecurves.cr.yp.to/rigid.html) because their coefficients were derived from seeds whose origins were unexplained.
+> Publishing a seed lets me reproduce the coefficient calculation, but does not explain why that seed was selected.
+> A designer who knew a secret attack affecting only some curves could search many seeds until the resulting curve was vulnerable.
+> P-521 also has a [published seed](https://www.secg.org/sec2-v2.pdf#page=16); its absence from the SafeCurves table does not exempt it from that question.
+>
+> **The seed story changed in October 2026.** In [*Claude reveals ECDSA curve origins*, published on October 16](https://www.anthropic.com/research/ecdsa-curve-origins), Anthropic researchers describe using Claude to reconstruct the seeds for P-256, P-384, and P-521, among others.
+> They reproduce them using the C pseudorandom-number generator `lrand48`, initialized with Unix timestamps, and publish code that anyone can run to check the results.
+> For P-521, initializing the generator with the timestamp for August 8, 1997, at 01:12:04 UTC reproduces its published seed as candidate number 1,136.
+> Their conclusion:
+>
+> > In fact, this makes us more confident the curves were chosen without any backdoors or intentional weaknesses.
+>
+> The researchers also identify remaining questions: why some viable candidate curves were skipped, and how the generator points for P-256, P-384, and P-521 were selected.
+>
+> I therefore cannot justify replacing Ed25519 with ECDSA on P-384 simply by comparing their bit counts.
+> I also need confidence in the parameter-generation process, the signing implementation, and the hardware or software that holds the key.
+> A larger curve remains an interim option to assess under the rumoured attack, with those additional trust decisions made explicit.
+>
+> **RSA-4096 is another classical option.** The move towards elliptic-curve signatures brought strong security with smaller keys and signatures, together with efficient signing.
+> [Ed25519 has a 32-byte public key and a 64-byte signature](https://www.rfc-editor.org/rfc/rfc8032.html#section-1); an [RSA-4096 signature occupies 512 bytes](https://www.rfc-editor.org/rfc/rfc8332.html#section-3), before SSH's surrounding encoding.
+> OpenSSH [made Ed25519 the default for newly generated keys in version 9.5](https://www.openssh.org/txt/release-9.5), highlighting its small public keys.
+> That helps explain why RSA fell out of favour without implying that RSA itself had been broken.
+>
+> There is also a distinction between RSA keys and the old `ssh-rsa` signature algorithm.
+> [OpenSSH 8.8 disabled RSA signatures using SHA-1 by default](https://www.openssh.org/txt/release-8.8).
+> The same RSA keys can sign using `rsa-sha2-256` or `rsa-sha2-512`; replacing SHA-1 does not require replacing the key pair.
+> An RSA public-key file can therefore still begin with `ssh-rsa` while the connection uses a SHA-2 signature, as [RFC 8332 explains](https://www.rfc-editor.org/rfc/rfc8332.html#section-3).
+>
+> **RSA also changes the mathematical problem.** Its public modulus is the product of two secret large primes.
+> Factoring that modulus reveals the primes and lets an attacker reconstruct the private key.
+> This differs from recovering a private scalar from an elliptic-curve public point.
+> [Cook's reported `N/3` speculation concerns elliptic-curve cryptography and says nothing has changed for RSA](https://www.johndcook.com/blog/2026/12/05/dlp-attack/).
+> If that description of the attack holds, RSA would avoid that particular reduction in security.
+>
+> The bit counts still need interpreting within each scheme.
+> RSA-4096 offers roughly 150 bits of conventional classical security; [NIST's estimate is 152](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-56Br2.pdf#page=48).
+> P-521 has a [conventional estimate of 256 bits](https://www.secg.org/sec2-v2.pdf#page=8).
+> Applying the rumoured `N/3` rule to a 521-bit curve would instead give approximately 174 bits, if that rule applies as reported.
+> These are security estimates, not comparisons of raw key lengths.
+>
+> Either signing choice can authenticate a hybrid post-quantum key exchange; choosing RSA does not require giving up that traffic protection.
+> The host and login signatures would still need their eventual post-quantum upgrade.
+>
+> **My current preference:** I would favour Ed448 if OpenSSH implemented it.
+> Since it does not, I am currently considering either **RSA-4096 with SHA-2 signatures** or **ECDSA with P-521**.
+
 For a hardware-backed credential, the device and its firmware also have to support the replacement algorithm.
 I would check that before trading the protection of a hardware key for a larger software key.
 
@@ -521,7 +637,7 @@ Adding a larger key alone does not ensure that clients select it; I need to chec
 
 Cook's statement that RSA is unaffected refers to that particular rumour.
 A sufficiently capable quantum computer running [Shor's algorithm](https://livebook.manning.com/book/real-world-cryptography/chapter-14) would still break both RSA and classical elliptic-curve cryptography.
-Moving to P-384 could compensate for the rumoured reduction in security; it would not stop Shor's algorithm.
+Moving to P-521 could provide additional margin against the rumoured attack; neither it nor RSA-4096 would stop Shor's algorithm.
 
 **OpenSSH has no native WireGuard-style preshared-key option.**
 I cannot add a random secret to both ends of an ordinary [OpenSSH connection](https://man.openbsd.org/ssh_config.5#KexAlgorithms) and have it mixed into the transport key exchange as with [WireGuard's preshared key](../digital-civil-rights-mailu/#private-link:-wireguard-%28networking-and-network-topology-overview%29).
