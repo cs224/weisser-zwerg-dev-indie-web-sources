@@ -4,7 +4,7 @@ title: "Post-Quantum Cryptography in My Setup"
 description: "Taking stock of my public-key cryptography and planning incremental upgrades, starting with SSH, TLS, hardware keys, and recovery access."
 seodescription: "A practical post-quantum migration plan for SSH and TLS on Debian and Ubuntu, covering hybrid key exchange, signatures, hardware keys, and recovery access."
 creationdate: 2026-12-14
-keywords: post-quantum cryptography, PQC, SSH, OpenSSH, TLS, hybrid key exchange, ML-KEM, ML-DSA, harvest now decrypt later, man-in-the-middle attacks, hardware keys, HostKeyAlias, Debian, Ubuntu, recovery access, ttyd, WireGuard, FIDO2, passkeys, OpenPGP
+keywords: post-quantum cryptography, PQC, SSH, OpenSSH, TLS, hybrid key exchange, ML-KEM, ML-DSA, harvest now decrypt later, man-in-the-middle attacks, hardware keys, HostKeyAlias, Debian, Ubuntu, recovery access, ttyd, GoTTY, WireGuard, FIDO2, passkeys, OpenPGP
 date: 2026-12-14
 tags: ['post']
 ---
@@ -418,7 +418,7 @@ The newer host and user signatures need a separate migration decision that accou
 Running a second [SSH](../openssh-fido2-hardwarekey/) server on port `22222` would help with a broken configuration on port `22`.
 But if both services use the same executable and libraries, a package upgrade could break both.
 I would prefer a separate implementation, with its own configuration, server identity, and login credentials.
-Two candidates are still under consideration:
+My initial shortlist had two candidates:
 
 - **[wolfSSHD](https://github.com/wolfSSL/wolfssh/blob/v1.6.0-stable/README.md):** a separate server that accepts ordinary OpenSSH clients when both support the chosen algorithms.
   I would build it with the wolfSSH and wolfSSL libraries linked into the executable and leave its post-quantum features disabled.
@@ -429,7 +429,8 @@ Two candidates are still under consideration:
   It would run directly as a system service, independently of my normal reverse proxy, containers, and central login services.
   Upstream also offers static binaries, which I would evaluate to avoid sharing cryptographic libraries with the main service.
 
-I still need to choose between them after checking their security history, update process, and behaviour on my distributions.
+I began by checking their security history, update process, and behaviour on my distributions.
+The [ttyd vs. GoTTY comparison below](#ttyd-vs.-gotty) records how that research changed my preference.
 Either service would have separate keys and credentials on each server.
 I would test a fresh login after a reboot, including whether I can obtain the privileges needed to repair it.
 
@@ -463,7 +464,7 @@ With this option, I would also keep the SPA secrets and instructions in my recov
 >    If the chosen port is already permitted, the firewall needs no change. Otherwise, I would add one static allow rule for that port, with no firewall updates during individual logins.
 >    The TLS listener would remain publicly reachable, with the certificate requirement protecting access to the terminal.
 >
-> At this point, **ttyd with its own HTTPS and client-certificate authentication looks like the option with fewer moving parts**.
+> At that stage, **ttyd with its own HTTPS and client-certificate authentication looked like the option with fewer moving parts**.
 > One service would handle the encrypted connection, authenticate the browser, and start the shell.
 > It also helps that ttyd is available in the standard Universe repositories for [Ubuntu 24.04](https://packages.ubuntu.com/en/noble/ttyd) and [Ubuntu 26.04](https://packages.ubuntu.com/en/resolute/ttyd), without an additional PPA.
 > That advantage is release-specific: [Debian's archive currently lists ttyd](https://api.ftp-master.debian.org/madison?package=ttyd&text=on) in Testing and Unstable, but not Debian 13 Stable.
@@ -660,6 +661,380 @@ These are three separate choices, so a hybrid exchange does not establish that e
 The [client configuration reference](https://man.openbsd.org/ssh_config.5#ControlPath) explains how `ControlPath=none` disables connection sharing.
 For a [jump chain](../openssh-fido2-hardwarekey/#configure-proxyjump), I need to check each connection separately.
 Once the relevant clients work with the new algorithms, I can require them for those hosts instead of continuing to allow an unnoticed classical fallback.
+
+#### ttyd vs. GoTTY
+
+My preference changed as I started preparing the emergency-access setup.
+[ttyd](https://github.com/tsl0922/ttyd) initially looked like a good fit: a small executable, a browser terminal, HTTPS with client-certificate authentication, and a local shell without a separate reverse proxy or login service.
+I also expected to install it through the normal package repositories on both Debian and Ubuntu.
+
+**The first surprise was Debian 13 / Trixie.**
+ttyd is packaged for [Ubuntu 24.04](https://packages.ubuntu.com/noble/ttyd) and [Ubuntu 26.04](https://packages.ubuntu.com/resolute/ttyd), but [Debian's archive lists it](https://api.ftp-master.debian.org/madison?package=ttyd&text=on) in Forky/Testing and Sid/Unstable, with no Trixie package.
+That removed one of the conveniences I had counted on.
+
+The package route still looked manageable.
+An APT simulation for [Forky's ttyd 1.7.7-8 package](https://packages.debian.org/forky/ttyd) would add exactly three packages: the downloaded ttyd package, plus Trixie's `libwebsockets19t64` and `libwebsockets-evlib-uv`.
+It would upgrade or remove no existing packages; the other dependencies, including OpenSSL, were already satisfied.
+Before installing it, I looked for publicly reported security problems.
+
+**The open reports changed the balance.**
+As of December 15, 2026, the following issues and proposed fixes were still open:
+
+1. **[Client certificates not enforced in upstream Linux release binaries (#1551)](https://github.com/tsl0922/ttyd/issues/1551).** The author reports that ttyd 1.7.7 binaries built with Mbed TLS accept clients that provide no certificate, despite client-certificate authentication being configured.
+   This report concerns those prebuilt artifacts; it does not establish that Debian's OpenSSL-linked package has the same problem.
+2. **[Plaintext WebSocket upgrades with SSL enabled (#1550)](https://github.com/tsl0922/ttyd/pull/1550).** The proposed fix describes a separate path where a plaintext WebSocket connection can be accepted on the TLS port, avoiding the TLS handshake and its expected client-certificate check.
+   The report does not limit itself to the Mbed TLS binaries.
+3. **[Failed privilege dropping (#1600)](https://github.com/tsl0922/ttyd/pull/1600).** The author reports that starting ttyd as root with `--uid` but without `--gid` can leave it running as root with libwebsockets 4.x.
+   My intended systemd setup would start the service directly as the recovery account, avoiding that particular root-to-user transition.
+4. **[WebSocket authentication state and logging (#1599)](https://github.com/tsl0922/ttyd/pull/1599).** This proposed fix covers Basic-authentication state, conditional disclosure of initial terminal metadata, and logging failed authentication tokens.
+   Several findings concern Basic/AuthToken flows; they should not all be treated as demonstrated defects in certificate-only authentication.
+5. **[A crash on an empty WebSocket message (#1546)](https://github.com/tsl0922/ttyd/issues/1546).** The report describes a remotely triggered crash in ttyd 1.7.7 with libwebsockets 4.3.3.
+   It explicitly says that an authenticated deployment requires successful authentication before reaching the crash.
+
+The dependencies also need attention.
+Debian currently lists [CVE-2026-95114](https://security-tracker.debian.org/tracker/CVE-2026-95114) and [CVE-2026-95115](https://security-tracker.debian.org/tracker/CVE-2026-95115), two JSON-parser denial-of-service findings, as unresolved in Trixie's libwebsockets package.
+
+> For me, the authentication reports were particularly uncomfortable in a service whose purpose is to preserve emergency administrative access.
+
+**The separation from SSH had also grown on me.**
+I wanted the recovery procedure to use a different protocol, client, credentials, and configuration.
+A browser connecting directly over HTTPS gives me that separation from the OpenSSH setup I am changing.
+It also makes it easier to keep the procedures distinct: I do not want a changed SSH client configuration, jump route, host-key setting, or mistaken assumption to disable both the primary connection and its fallback.
+Another SSH implementation would still leave much of that client workflow shared.
+
+A self-contained recovery executable would also reduce its dependence on shared libraries being changed during the migration.
+
+**Further research did not produce an equally convenient packaged replacement.**
+I wanted the combination that had attracted me to ttyd: a small service, a direct local shell, public-key-based client authentication, and a straightforward deployment on Debian and Ubuntu.
+Cockpit's broader management interface, additional components, and [local account/password login workflow](https://docs.cockpit-project.org/cockpit-guide/main/guide/authentication.html) were more than I wanted for this temporary tool.
+
+Putting ttyd behind [SPA](https://www.cipherdyne.org/fwknop/docs/fwknop-tutorial.html) remained an option.
+It could keep the terminal port unreachable until a valid authorization request opened access from my IP address.
+That would reduce exposure, while adding another daemon, client credential, and firewall procedure to recovery.
+The terminal would still need correct authentication and server-identity verification once the port was open.
+
+**Allowing a workstation build led me to GoTTY.**
+The maintained [sorenisanerd/gotty fork](https://github.com/sorenisanerd/gotty) can run a local command and [provide HTTPS with mandatory client-certificate authentication](https://github.com/sorenisanerd/gotty/blob/ab853e03c0bfbc320fec7c97a8276cc2035d9240/README.md#security-options).
+Its [build recipe disables CGO and includes the browser assets](https://github.com/sorenisanerd/gotty/blob/ab853e03c0bfbc320fec7c97a8276cc2035d9240/Makefile), giving me a practical route to a self-contained executable built on my workstation.
+The target server would need that executable, its configuration and certificates, and a systemd unit running it directly as the recovery account.
+The build tools would stay on the workstation.
+
+GoTTY has security issues of its own.
+On December 15, its latest tagged release was [v1.11.0](https://github.com/sorenisanerd/gotty/releases/tag/v1.11.0), while the [unreleased v1.12.0 notes](https://github.com/sorenisanerd/gotty/blob/ab853e03c0bfbc320fec7c97a8276cc2035d9240/NEWS.md) documented adopted fixes for framing/clickjacking, Basic-authentication activation and credential exposure, generated JavaScript and header handling, unbounded WebSocket messages, and release builds using an outdated Go toolchain.
+Some concern authentication modes I do not plan to use; the browser protections and message limits still matter to the selection.
+
+My plan is therefore to **pin an exact upstream revision containing those fixes and compile it myself with a recorded, supported Go toolchain**.
+The current candidate is [revision `ab853e03`](https://github.com/sorenisanerd/gotty/commit/ab853e03c0bfbc320fec7c97a8276cc2035d9240).
+Rebuilding the old release with a newer compiler would update its embedded runtime but would not add the later application fixes.
+
+I would use client-certificate authentication for the terminal, verify the server's certificate, and retain password-required `sudo` inside the recovery shell.
+
+I would keep the service enabled only during the upgrade period and disable it afterwards, limiting its time online to that brief window.
+
+#### openssh-pq-upgrade
+
+I have put this workflow into [openssh-pq-upgrade](https://github.com/cs224/openssh-pq-upgrade): a small collection of Make targets and readable scripts for setting up recovery access, changing the SSH configuration, and checking the result.
+I have tested it on Debian 13 and Ubuntu 24.04.
+The [README](https://github.com/cs224/openssh-pq-upgrade#readme) is the entry point; the [GoTTY](https://github.com/cs224/openssh-pq-upgrade/tree/main/00-ttyd/doc) and [OpenSSH walkthroughs](https://github.com/cs224/openssh-pq-upgrade/tree/main/10-opensshd/doc) explain the individual scripts and their failure/rollback handling.
+
+**I see the GoTTY setup as a generally useful recovery tool for OpenSSH maintenance.**
+The PQ upgrade workflow reflects my own upgrade policy and migration plan, including the algorithms I allow, the credentials I retain, and the clients and jump routes I need to support.
+For that part, I would recommend **forking the project and adapting the scripts and sequence to your own policy and rollout plan** before using them.
+
+```sh
+git clone https://github.com/cs224/openssh-pq-upgrade.git
+cd openssh-pq-upgrade
+```
+
+Run the commands locally as your ordinary workstation user.
+Replace `my-server-root` below with an existing root SSH alias whose host key is already trusted and whose login key is unlocked (`ssh-add`ed).
+If the route crosses several servers, prepare recovery access on every server affected by the migration.
+
+##### GoTTY
+
+First, [build and verify GoTTY on the workstation](https://github.com/cs224/openssh-pq-upgrade/blob/main/00-ttyd/README.md#prepare-the-gotty-binary-manually).
+The project deliberately leaves toolchain installation and compilation to the user.
+By default, installation expects `~/.local/lib/ttyd/gotty-linux-amd64` with its `.sha256` and `.build-info.txt` records alongside it; `GOTTY_BINARY` selects another artifact.
+Follow the same README for prerequisites, including systemd 255 or newer and socat on the target, and uv for the local CLI connector.
+The module and Make targets retain the `ttyd` name, although the executable is now GoTTY.
+
+> **Check UFW before installing GoTTY:** the installer does not change firewall rules. Check whether UFW is available on the target server:
+>
+> ```sh
+> ssh my-server-root 'command -v ufw'
+> ```
+>
+> If that prints a path, inspect its status, default policy and rules:
+>
+> ```sh
+> ssh my-server-root 'ufw status verbose'
+> ```
+>
+> With `Status: active`, a default of `deny (incoming)` and no applicable `ALLOW IN` rule, UFW blocks incoming connections to port `22222`.
+> Check whether any broader or source/interface-specific rule already covers the connection; an exact port-specific entry is not always necessary.
+> If UFW is absent or inactive, no UFW exception is needed, although other host/provider firewalls may still apply.
+>
+> If needed, allow incoming connections to GoTTY's public TCP port on all server addresses and interfaces. Adjust `22222` if you selected another port; no IP address lookup is needed:
+>
+> ```sh
+> ssh my-server-root 'ufw allow in 22222/tcp comment "GoTTY recovery (openssh-pq-upgrade)"'
+> ```
+>
+> The rule covers IPv4 and also IPv6 when IPv6 support is enabled in UFW; the service's listening address still determines where GoTTY is actually reachable.
+> To remove that exception later, use the same port:
+>
+> ```sh
+> ssh my-server-root 'ufw delete allow in 22222/tcp'
+> ```
+>
+> The backend on `127.0.0.1:22223` needs no public firewall exception. See the [UFW manual](https://manpages.ubuntu.com/manpages/noble/en/man8/ufw.8.html) for rule syntax and status output.
+
+> **iptables with `netfilter-persistent` instead of UFW:** my [Nym node setup](../digital-civil-rights-networking-nym-node-operator-guide-2026/#ufw-vs.-netfilter-persistent-package-conflict) retains iptables rules, including chains named `ufw-*`, after the UFW package has been removed. Boot persistence comes from `/etc/iptables/rules.v4` and `rules.v6` through `netfilter-persistent`.
+> Keep using that manager. An `iptables --version` result containing `(nf_tables)` means these iptables commands use the nftables backend.
+>
+> Inspect the target's tools, persistence and input rules, then check that the chosen recovery port is unused:
+>
+> ```sh
+> ssh my-server-root 'command -v iptables netfilter-persistent; systemctl is-enabled netfilter-persistent.service'
+> ssh my-server-root 'iptables -S INPUT'
+> ssh my-server-root 'iptables -L INPUT -n -v --line-numbers'
+> ssh my-server-root 'ss -ltnp "sport = :22222"; ss -lunp "sport = :22222"'
+> ```
+>
+> `-P INPUT DROP` drops traffic not accepted by an earlier rule; inspect the jumps into other chains too. Port `22222` is absent from [Nym's standard service-port reference](https://nym.com/docs/operators/nodes/preliminary-steps/vps-setup#ports-reference-tables), but check your own listeners and Nym configuration for custom choices.
+>
+> For the default IPv4 GoTTY listener, insert a dedicated TCP/22222 exception at the beginning of `INPUT`, before existing firewall-chain jumps or rejection rules. The check avoids duplicate insertion on repeat runs:
+>
+> ```sh
+> ssh my-server-root '
+> iptables -w -C INPUT -p tcp --dport 22222 -m comment --comment "GoTTY recovery (openssh-pq-upgrade)" -j ACCEPT 2>/dev/null ||
+> iptables -w -I INPUT 1 -p tcp --dport 22222 -m comment --comment "GoTTY recovery (openssh-pq-upgrade)" -j ACCEPT
+> '
+> ssh my-server-root 'netfilter-persistent save'
+> ssh my-server-root 'iptables -L INPUT -n -v --line-numbers'
+> ```
+>
+> The exception applies immediately. `netfilter-persistent save` persists the entire current ruleset, including existing Nym rules, so review that state before saving. The commands add only a host-input exception; Nym's forwarding and NAT rules remain in place.
+>
+> To remove the exception permanently, delete the same rule and save again:
+>
+> ```sh
+> ssh my-server-root 'iptables -w -D INPUT -p tcp --dport 22222 -m comment --comment "GoTTY recovery (openssh-pq-upgrade)" -j ACCEPT && netfilter-persistent save'
+> ```
+>
+> Adjust `22222` consistently if you selected another port. If you configure GoTTY to listen on IPv6 too, repeat the add/check/delete operations with `ip6tables` and save afterwards. The loopback backend on `22223` needs no public exception.
+>
+> > **Compatibility with Nym's network manager:** the [reviewed script](https://github.com/nymtech/nym/blob/0268c78ce46e6cefa3f0ff08069e68679646f8c5/scripts/nym-node-setup/network-tunnel-manager.sh#L558-L610) matches the copy on my node. Its host-firewall cleanup deletes `INPUT` rules carrying `NYM-NETWORK-FW`; our separate `GoTTY recovery (openssh-pq-upgrade)` label keeps this exception outside that cleanup. Its exit-policy operations concern forwarded traffic in `FORWARD`/`NYM-EXIT` rather than this host listener.
+> >
+> > After updating or rerunning the network manager, recheck the rule and a fresh GoTTY connection.
+> >  See the [iptables manual](https://manpages.debian.org/trixie/iptables/iptables.8.en.html) and [persistence manual](https://manpages.debian.org/trixie/netfilter-persistent/netfilter-persistent.8.en.html) for these commands.
+
+Create the reusable local client identity once, then provision and connect to a server:
+
+```sh
+make certificate
+TARGET=my-server-root make recovery-account
+TARGET=my-server-root make ttyd-install-and-setup
+TARGET=my-server-root make ttyd-connect
+```
+
+> **Chromium-based browsers on Linux:** import the client certificate `~/.config/ttyd/identity/client.p12` once through the browser's certificate settings.
+>
+> After installing on each server, also trust the corresponding saved server certificate and display the URL you can use in the browser to connect:
+>
+> ```sh
+> export TARGET=my-server-root
+> certutil -d "sql:$HOME/.pki/nssdb" -A -a -t "P,," -n "ttyd-$TARGET" -i "$HOME/.config/ttyd/servers/$TARGET/server.crt"
+> cat "$HOME/.config/ttyd/servers/$TARGET/connection.json"
+> ```
+>
+> Fully quit and reopen the browser, then visit the `url` shown in `connection.json` and select your client certificate if prompted.
+>
+> This NSS database is a shared per-user certificate store: Chromium-based browsers using it, including Chrome/Chromium and Brave, share the imported certificates and trust settings.
+>
+> > Browser packaging can change the database location; see the [detailed Chromium setup](https://github.com/cs224/openssh-pq-upgrade/blob/main/00-ttyd/README.md#chromium-on-linux-concrete-certificate-setup).
+>
+> Follow the [Firefox/Chromium setup instructions](https://github.com/cs224/openssh-pq-upgrade/blob/main/00-ttyd/README.md#connect-from-a-browser) for other browsers.
+
+The certificate step asks for the passphrase protecting my local client key.
+Account creation asks for a separate password for the ordinary `ttyd-recovery` account's sudo access.
+Installation enables the service, saves the server's public certificate through the trusted SSH connection, and exposes the recovery endpoint on port `22222` by default.
+`ttyd-connect` then connects directly over HTTPS/WebSocket with client-certificate authentication, independently of OpenSSH.
+Inside that shell, I check `id` and run `sudo -k id -u`: sudo should ask for the recovery account's password and print `0`.
+
+During the upgrade, these targets show connection logs and the socket's connection-limit state:
+
+```sh
+TARGET=my-server-root make monitor-ttyd
+TARGET=my-server-root make monitor-ttyd-connection-limits
+```
+
+Use `Ctrl-C` to stop monitoring, or add `MONITOR_ONCE=1` for a snapshot.
+
+> The public listener **allows a burst of five accepted connections per 15-second polling window**.
+
+**My normal lifecycle is to retain the installation and enable it only for an upgrade window.**
+For a later window, start it and verify a fresh recovery login before changing SSH:
+
+```sh
+ssh my-server-root 'systemctl enable --now ttyd-recovery.service'
+TARGET=my-server-root make ttyd-connect
+```
+
+Once the upgrade and the checks below are complete, close the recovery endpoint and disable its automatic startup:
+
+```sh
+ssh my-server-root 'systemctl disable --now ttyd-recovery.service'
+```
+
+This also stops the public socket and its connection relays, while retaining the account, binary and certificates for next time.
+Permanent cleanup is optional: preview it with `TARGET=my-server-root DRY_RUN=1 make uninstall`, then omit `DRY_RUN=1` to remove the managed installation and account.
+The [removal instructions](https://github.com/cs224/openssh-pq-upgrade/blob/main/00-ttyd/README.md#uninstall-the-recovery-setup) cover the retained shared client identity and separate browser-trust cleanup.
+
+##### PQ Upgrade
+
+My current policy uses hybrid-only key exchange, an RSA-4096 server host key with RSA-SHA2 signatures, and an encrypted P-521 software login key alongside supported FIDO2 credentials.
+RSA and P-521 authentication remain classical; their eventual post-quantum replacement is a separate step.
+These targets configure the distribution's installed OpenSSH rather than installing a newer upstream build.
+**Keep GoTTY enabled and running throughout this work.** Every server-changing target checks recovery availability first and exits with activation instructions if it is missing.
+
+Start with the current state and the manual local-key instructions:
+
+```sh
+TARGET=my-server-root make openssh-inspect
+make openssh-key-instructions
+```
+
+The inspection distinguishes server offers from the algorithms actually negotiated, and shows host keys, login keys and package/configuration information.
+The second target only prints instructions: follow them once to create the encrypted P-521 key at `~/.ssh/id_ecdsa`, keeping this SSH identity separate from published OpenPGP material.
+
+> A SSH login public key is less widely exposed than the word "public" first suggests: I put it in a few `authorized_keys` files on trusted machines and do not publish it like I would with a OpenPGP identity.
+> [SSH user authentication takes place inside the encrypted transport](https://www.rfc-editor.org/rfc/rfc4252.html#section-1), so a passive observer does not normally see that key.
+>
+> > Reusing a published OpenPGP authentication subkey for SSH would lose that exposure advantage.
+>
+> This is an additional barrier, not a guarantee: decrypting old classical-only recordings could reveal previously used user public keys, and copies on servers or in backups can also leak.
+>
+> **The server's host key has a different exposure model:** [it is sent during initial key exchange](https://www.rfc-editor.org/rfc/rfc4253.html#section-8) and is obtainable without a login.
+>
+> > An attacker able to forge its classical signatures could impersonate the server and solicit my user public key even through a hybrid exchange.
+>
+> For my setup, the narrower exposure of a dedicated login key supports a staged migration: [require hybrid key exchange now](https://www.openssh.org/pq.html), keep the distribution-maintained OpenSSH and its security updates, and prepare a tested move to post-quantum authentication as implementations mature, before classical signatures become practically forgeable.
+
+> **I also considered moving SSH authentication from FIDO2 to a token's OpenPGP application to use P-521 where supported.**
+> The reason for considering this switch is that **a token does not expose all its cryptographic capabilities through every interface**.
+> P-521 may be available through its OpenPGP application while the FIDO2 SSH path offers only other curves; support in one application does not automatically make the curve usable through another interface and the installed SSH client.
+> I discuss the device, firmware and interface differences in [Hardware SSH Keys](#hardware-ssh-keys) below.
+>
+> Using an authentication subkey would not require reusing the key that signs my documents.
+> However, [an OpenPGP certificate can include authentication subkeys alongside its other public keys](https://www.rfc-editor.org/rfc/rfc9580.html#section-10.1).
+> If I publish that certificate with the authentication subkey included, its public half is already exposed; exporting the same subkey in SSH format does not create independent key material.
+>
+> **That would give up the reduced public-key exposure described above.** The card still protects private-key storage, but that protection does not stop mathematical attacks against a published classical public key.
+> A dedicated, unpublished authentication key could preserve the separation, subject to the card's available slots and a verified integration with my standard `ssh-agent`.
+>
+> > Using the same physical token for independent FIDO2 and OpenPGP keys does not itself create key reuse.
+>
+> For now, I therefore retain my working FIDO2 SSH credentials and add the separate software P-521 key, leaving OpenPGP-card SSH for a separate assessment.
+
+Then load it in the standard agent and add its public half:
+
+```sh
+ssh-add ~/.ssh/id_ecdsa
+TARGET=my-server-root DRY_RUN=1 make add-pubkey
+TARGET=my-server-root make add-pubkey
+TARGET=my-server-root make post-upgrade-verify
+```
+
+`add-pubkey` uses `ssh-copy-id` for every required account along the ProxyJump chain, retains existing entries, and proves fresh P-521 authentication at each hop and the destination.
+GoTTY must be available on each affected server.
+
+> **Early verification:** the first section of `post-upgrade-verify` should show `sign_and_send_pubkey: signing using ecdsa-sha2-nistp521` with my new key's fingerprint, followed by `Authenticated to ... using "publickey"`.
+> This confirms a fresh login with the new P-521 key; the server may still offer its previous host keys and classical key-exchange methods.
+>
+> Before `add-rsa-server-key` has prepared `/etc/ssh/openssh-pq-upgrade/ssh_host_rsa_key.pub`, the second section is expected to report `No such file or directory`, **causing `make` to exit with an error**.
+> That specific error does not invalidate the successful P-521 login above. After the server-policy steps below, I repeat this target and expect both sections to succeed.
+
+Once the new P-521 root login is proven, disable root password login as a separate step:
+
+```sh
+TARGET=my-server-root make disable-root-password-login
+```
+
+This replaces only unindented `PermitRootLogin yes` directives in the global section of `/etc/ssh/sshd_config` with `PermitRootLogin prohibit-password`, leaving comments, included files, `Match` blocks and stricter settings alone.
+It disables password and keyboard-interactive authentication for root while preserving public-key access and the recovery account's sudo password.
+The target requires running GoTTY, backs up changes, validates and reloads SSH, and verifies a fresh P-521 root login with rollback on failure.
+The [walkthrough](https://github.com/cs224/openssh-pq-upgrade/blob/main/10-opensshd/doc/045-disable-root-password-login.md) covers the `DRY_RUN=1` preview, repeat runs and rollback.
+
+Next, run the host-key and key-exchange steps in order. Each also accepts `DRY_RUN=1` for a preflight preview:
+
+```sh
+TARGET=my-server-root make add-rsa-server-key
+TARGET=my-server-root make hybrid-only-key-exchange
+TARGET=my-server-root make activate-rsa-server-key
+```
+
+The first prepares a unique RSA-4096 host key and local trust through the existing authenticated connection, without activating it.
+Prepare the corresponding trust on other workstations before activation too.
+The second allows only the NTRU Prime/X25519 and ML-KEM/X25519 methods supported by the installed daemon, and checks both successful hybrid connections and rejection of a deliberately classical-only exchange.
+The third activates the prepared host identity with RSA-SHA2-512/256 signatures and checks its fingerprint and fresh logins.
+Previous host-key files remain available for rollback; configuration changes are backed up and restored if verification fails.
+
+The key-distribution target follows the account chain; the server-policy targets change only the selected destination server.
+Run them separately for other servers in the route, using their root aliases.
+See the [OpenSSH README](https://github.com/cs224/openssh-pq-upgrade/blob/main/10-opensshd/README.md) for the exact prerequisites and rollback procedures.
+
+Finally, inspect the result and the remaining credentials:
+
+```sh
+TARGET=my-server-root make post-upgrade-verify
+TARGET=my-server-root make post-upgrade-authorized-keys-check
+TARGET=my-server-root make post-upgrade-hardware-key-check
+TARGET=my-server-root make post-upgrade-recommendations
+```
+
+`post-upgrade-verify` prints two separate checks: a fresh P-521 handshake showing the offered and negotiated algorithms, then the configured host-key paths and RSA key size/fingerprint.
+`post-upgrade-authorized-keys-check` lists paths, line numbers and fingerprints for every account in the jump chain, distinguishing remaining non-FIDO2 Ed25519 entries from FIDO2 hardware credentials.
+The hardware check matches authorized fingerprints to local FIDO2 identities, offers a selection, and executes the chosen login with PIN/touch prompts enabled; success requires that the selected key actually signed.
+It tests the destination account, so use the jump account's own alias separately to check that account too.
+
+The recommendations target collects review evidence, a general checklist, and an optional prompt to paste manually into a browser AI.
+I review those findings and decide any configuration cleanup or credential removal myself, after verifying replacement access and keeping working hardware credentials.
+
+> You can simply copy and paste the whole printed block into the AI that you trust and see its summary recommendations.
+
+When that work is finished, I disable GoTTY as shown above.
+
+#### Hardware SSH Keys
+
+My [existing hardware SSH setup](../openssh-fido2-hardwarekey/) uses FIDO2.
+For each token, I need to check its model and firmware, the algorithms exposed through FIDO2 versus OpenPGP, and whether my installed SSH client and standard `ssh-agent` can use the chosen path.
+
+The comparison below covers my three main hardware keys, based on current vendor documentation.
+The firmware versions are feature thresholds, not a record of the versions currently installed on my devices.
+
+| Device | Firmware upgradeable? | P-521 through FIDO2 SSH? | P-521 through OpenPGP? |
+| --- | --- | --- | --- |
+| **YubiKey 5** | [No; firmware is fixed at manufacture](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-firmware-overview.html). | No. | [Available from firmware **5.2.3**](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-apps-openpgp.html), as `secp521r1`, including for authentication keys. |
+| **Nitrokey 3** | [Yes](https://docs.nitrokey.com/en/nitrokeys/nitrokey3/firmware-update). | No. | [Added in firmware **1.8.0**](https://www.nitrokey.com/news/2025/nitrokey-3-firmware-18-piv-windows-login-nist-p-521-brainpool), requiring the [OpenPGP secure-element backend](https://docs.nitrokey.com/nitrokeys/nitrokey3/faq#q-which-algorithms-and-maximum-key-length-are-supported). |
+| **Trezor Model T** | [Yes, through Trezor Suite](https://trezor.io/guides/trezor-suite/update-trezor-firmware). | No. | No documented P-521 support or firmware threshold; the [published cryptography capabilities](https://github.com/trezor/trezor-firmware/blob/main/crypto/README.md) list other curves. |
+
+The FIDO2 column reflects the [security-key types supported by OpenSSH 9.6](https://github.com/openssh/openssh-portable/blob/V_9_6_P1/PROTOCOL.u2f): `ecdsa-sk` uses P-256, and `ed25519-sk` uses Ed25519.
+
+> There is no P-521-SK key type in this client, so even if the token supported it, updating a token alone cannot provide that SSH route.
+
+Trezor's documented [GPG integration](https://trezor.io/learn/advanced/standards-proposals/using-gpg-encryption-and-signing-with-your-trezor) uses `trezor-agent`, a different path from the OpenPGP Card interface on YubiKey and Nitrokey.
+
+I keep working FIDO2 credentials while assessing alternatives.
+Any move to OpenPGP-card SSH also needs the public-key separation and agent-integration checks discussed above.
+
+#### Gitea SSH Service
+
+For my separate [Gitea SSH service](../digital-civil-rights-gitea/), I plan to move access behind WireGuard, making its SSH port reachable only through my virtual private network.
+I would connect to the VPN first, then clone, fetch and push over SSH as usual.
+
+This would remove direct public access to that SSH endpoint while I assess its own cryptographic migration.
+Gitea's SSH service needs separate consideration from the host's OpenSSH configuration discussed above.
 
 ### To Be Continued ...
 
