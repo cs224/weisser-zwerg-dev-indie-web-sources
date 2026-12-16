@@ -1036,6 +1036,149 @@ I would connect to the VPN first, then clone, fetch and push over SSH as usual.
 This would remove direct public access to that SSH endpoint while I assess its own cryptographic migration.
 Gitea's SSH service needs separate consideration from the host's OpenSSH configuration discussed above.
 
+### WireGuard
+
+I applied the preshared-key approach to my VPS-to-home IPv4 tunnel and to the separate IPv6 tunnel terminating in an Incus gateway container.
+The NovaCloud connection now uses NetBird and remains separate work; the older WireGuard description of that connection is no longer current.
+
+WireGuard [mixes an optional preshared key into its handshake](https://www.wireguard.com/protocol/#key-exchange-and-data-packets).
+This adds a symmetric secret to the existing public-key exchange, following the mitigation described [above](#migration-strategies).
+
+> **WireGuard's maintainer explicitly recommends the existing PSK mechanism.**
+>
+> In his [2 December 2026 mailing-list message](https://lists.zx2c4.com/pipermail/wireguard/2026-December/009817.html), Jason Donenfeld recommended securely distributing a random 256-bit PSK.
+> He also described an alternative: perform a post-quantum key exchange through an established WireGuard tunnel, then put the resulting secret into WireGuard's PSK slot.
+> He considers both approaches useful today.
+
+**The PSK belongs to a configured peer pair.**
+Both ends store the same value in the corresponding `[Peer]` section and reuse it for subsequent handshakes.
+It is not a new key for every connection, and there is no hub-wide setting that automatically requires a PSK from every peer.
+The [configuration format](https://manpages.debian.org/trixie/wireguard-tools/wg.8.en.html#CONFIGURATION_FILE_FORMAT) makes this a per-peer choice.
+
+> To require PSKs throughout a hub, every retained peer must have a `PresharedKey` configured.
+> I kept my dormant peer blocks and added a PSK to those entries too, so their old configurations cannot complete new handshakes until updated with that secret.
+> Reusing a PSK across several peer entries is possible, but each entry still needs its own explicit setting.
+> New peers also need that setting; WireGuard does not enforce this policy automatically.
+
+#### Example: Add a PSK to an Existing Tunnel
+
+Assume two SSH aliases, `hub-root` and `peer-root`, with an existing `wg0` tunnel between `10.77.0.1` and `10.77.0.2`.
+The commands below run from a Bash terminal on my workstation.
+I first back up both `/etc/wireguard/wg0.conf` files with root-only permissions and keep management access available independently of the tunnel.
+
+Generate one random PSK locally and prepare fresh SSH connections that require a hybrid key exchange and verify the existing host identities:
+
+```sh
+PSK_FILE=$(mktemp)
+wg genpsk > "$PSK_FILE"
+
+WG_SSH_OPTS=(
+  -o BatchMode=yes
+  -o KexAlgorithms=sntrup761x25519-sha512@openssh.com
+  -o ControlMaster=no
+  -o ControlPath=none
+  -o ControlPersist=no
+  -o StrictHostKeyChecking=yes
+  -o UpdateHostKeys=no
+)
+```
+
+`mktemp` creates the local file with permissions `0600`.
+The SSH settings above protect the end-to-end connection to each destination account, including when the alias uses a jump host.
+
+Read the value locally with `cat "$PSK_FILE"`, then edit the existing configuration on each endpoint:
+
+```sh
+ssh "${WG_SSH_OPTS[@]}" -t hub-root 'nano /etc/wireguard/wg0.conf'
+ssh "${WG_SSH_OPTS[@]}" -t peer-root 'nano /etc/wireguard/wg0.conf'
+```
+
+On the hub, add the generated value to the peer block identified by the other machine's public key:
+
+```ini
+[Peer]
+PublicKey = PEER_PUBLIC_KEY
+PresharedKey = GENERATED_PSK
+AllowedIPs = 10.77.0.2/32
+```
+
+On the other machine, add the same value to its matching peer block:
+
+```ini
+[Peer]
+PublicKey = HUB_PUBLIC_KEY
+PresharedKey = GENERATED_PSK
+AllowedIPs = 10.77.0.1/32
+```
+
+These fragments illustrate where the new line belongs; retain the existing keys, endpoints, `AllowedIPs`, routes and hooks.
+Replace `GENERATED_PSK` with the actual generated value.
+Keep this secret out of Git and public diagnostics.
+
+Apply the saved settings at both ends:
+
+```sh
+ssh "${WG_SSH_OPTS[@]}" hub-root 'chmod 600 /etc/wireguard/wg0.conf && date -u && systemctl reload wg-quick@wg0'
+
+ssh "${WG_SSH_OPTS[@]}" peer-root 'chmod 600 /etc/wireguard/wg0.conf && date -u && systemctl reload wg-quick@wg0'
+```
+
+> On the Debian and Ubuntu installations used here, the [wg-quick systemd unit](https://github.com/WireGuard/wireguard-tools/blob/v1.0.20210914/src/systemd/wg-quick%40.service) implements reload through `wg syncconf`.
+> This updates WireGuard settings without taking the interface down or rerunning its routing and firewall hooks.
+> There can still be a brief interruption while only one endpoint has the new PSK.
+
+#### Check That the PSK Is Configured and Used
+
+Inspect the running state, explicitly hiding secret key values:
+
+```sh
+ssh hub-root 'WG_HIDE_KEYS=always wg show wg0'
+ssh peer-root 'WG_HIDE_KEYS=always wg show wg0'
+```
+
+For the relevant peer, look for output like:
+
+```text
+peer: REMOTE_PUBLIC_KEY
+  preshared key: (hidden)
+  ...
+  latest handshake: 12 seconds ago
+  transfer: 1.23 KiB received, 2.34 KiB sent
+```
+
+The `preshared key: (hidden)` line confirms a PSK is configured in the running interface.
+To establish that it is actually being used, wait for a **successful handshake newer than both reloads**, using the printed UTC times as the reference.
+Rekeying can take a couple of minutes; an immediate successful ping alone may still use an earlier session's traffic keys.
+
+Generate traffic in both directions and inspect the handshake age and transfer counters again:
+
+```sh
+ssh hub-root 'ping -n -c 3 10.77.0.2; WG_HIDE_KEYS=always wg show wg0'
+ssh peer-root 'ping -n -c 3 10.77.0.1; WG_HIDE_KEYS=always wg show wg0'
+```
+
+A new successful handshake with a nonzero PSK configured at both ends confirms that the peers agree on the secret; there is no fallback to a handshake without that PSK.
+Successful traffic after that handshake confirms the tunnel works with the new settings.
+I also check the application paths carried by the tunnel, such as web access, mail routing or forwarded IPv6.
+
+Repeat this for other tunnels with a newly generated PSK, adjusting interface names at each end.
+
+#### WireGuard with Rosenpass
+
+[Rosenpass](https://rosenpass.eu/about/) provides an automated alternative to manually sharing a fixed PSK.
+It runs alongside WireGuard on both endpoints, performs a post-quantum authenticated key exchange, and supplies a fresh secret to WireGuard's PSK slot approximately every two minutes.
+WireGuard continues to carry the VPN traffic using its existing protocol; Rosenpass handles the additional key exchange.
+
+This would hand management of a peer's PSK to Rosenpass in place of the fixed value configured above.
+
+The approach fits the direction described by WireGuard's maintainer described above.
+Rosenpass is an independent project that works with current WireGuard.
+
+> In a [4 December reply](https://lists.zx2c4.com/pipermail/wireguard/2026-December/009819.html), Rosenpass developer Karolin Varner pointed to that existing implementation and advised using its stable release because the development branch had recently experienced problems.
+
+I have not deployed Rosenpass for the tunnels above.
+It remains an option for automated post-quantum key exchange, with an additional service and its key configuration to operate on both endpoints.
+
 ### To Be Continued ...
 
 ## Conclusion
