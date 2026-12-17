@@ -1179,7 +1179,162 @@ Rosenpass is an independent project that works with current WireGuard.
 I have not deployed Rosenpass for the tunnels above.
 It remains an option for automated post-quantum key exchange, with an additional service and its key configuration to operate on both endpoints.
 
+### Web TLS
+
+For my public web services, the main TLS endpoint I operate is [Traefik](https://weisser-zwerg.dev/posts/traefik-reverse-proxy-ansible/) on a `netcup` VPS.
+I originally chose Traefik 3.5 because it supported hybrid post-quantum key exchange.
+I have since upgraded that deployment to **Traefik 3.8.2**.
+My blog is hosted on [Firebase](https://firebase.google.com/), which manages its HTTPS endpoint and certificate.
+
+I reviewed the loaded routing configuration and tested fresh TLS 1.3 handshakes, including certificate-chain and hostname verification:
+
+| Endpoint | Where TLS terminates | Observed result |
+| --- | --- | --- |
+| Nextcloud, Gitea, SOGo, Grommunio web, WKD and my domain websites | Traefik on `netcup-root` | Hybrid `X25519MLKEM768` works, with valid certificates |
+| `weisser-zwerg.dev` | Hosting provider (Firebase) | Hybrid `X25519MLKEM768` works, with a valid certificate |
+
+These tests succeeded with a client offering only the hybrid group.
+Classical X25519-only connections also succeeded, so the current setup supports hybrid TLS without requiring it from every client.
+A real connection still depends on what the client and server negotiate.
+
+I also prepared hybrid-only enforcement in `/opt/traefik/traefik-config/dynamic.yml`.
+The `tls:` block is a **top-level element alongside the existing `http:` block**, as shown in this excerpt:
+
+```txt
+http:
+  # Existing routers, middlewares and services remain here.
+
+tls:
+  options:
+    default:
+      minVersion: VersionTLS13
+      # curvePreferences:
+      #   - X25519MLKEM768
+      #   - SecP256r1MLKEM768
+      #   - SecP384r1MLKEM1024
+```
+
+> With the `curvePreferences` restriction enabled, fresh hybrid TLS 1.3 connections succeeded, while classical-only connections were refused.
+> However, my **Nextcloud desktop app** could no longer connect, so I left `curvePreferences` and its groups commented out for now.
+> I will revisit enforcement once the clients I use support it.
+
+TLS 1.3 remains required, while [Traefik uses Go's default groups](https://doc.traefik.io/traefik/v3.8/reference/routing-configuration/http/tls/tls-options/#curve-preferences), allowing hybrid exchanges for capable clients and classical fallback for others.
+
+Connections from Traefik to my home applications travel through the PSK-protected WireGuard tunnel described above; I therefore consider that inter-server path covered for this migration.
+
+For the certificates I manage, I will **go with the flow with Let's Encrypt**: retain automated ACME renewal and follow its [supported cryptographic migration path](https://letsencrypt.org/2026/12/03/crypto-algorithms.html).
+The working hybrid key exchange still uses conventional RSA/ECDSA certificate authentication; these are separate parts of TLS.
+Firebase remains responsible for the hosted blog's certificate lifecycle.
+
+The mail-related HTTPS endpoints need separate work:
+
+| Endpoint | Where TLS terminates | Observed result |
+| --- | --- | --- |
+| `mail.example.com`, `autoconfig.mail.example.com`, `autodiscover.mail.example.com` | Mailu's nginx on homeserver, through Traefik passthrough | Classical X25519 works; hybrid-only handshake fails |
+| `chtml.weisser-zwerg.dev` | nginx inside my Chatmail VM, independently of Netcup's Traefik | Classical X25519 works; hybrid-only handshake fails |
+
+For Mailu Traefik's passthrough forwards the original TLS conversation, so its own hybrid support does not upgrade Mailu's TLS endpoint.
+I defer these endpoints to the later mail discussion, together with Mailu's mail-client TLS, incoming and outgoing SMTP, DKIM and related DNS policies.
+For Chatmail, I will follow the project's supported upgrade path when its post-quantum TLS work is ready.
+
+### Mailu and Delta Chat
+
+#### Delta Chat
+
+For my [Chatmail relay](../teleporting-public-ipv6-from-vps-to-homeserver/#step-7:-setting-up-a-chatmail-relay), I will **go with the flow**: follow the supported releases and deployment procedure of [chatmail/relay](https://github.com/chatmail/relay), and keep my Delta Chat clients updated through their normal release channels.
+
+The relay currently runs Debian 12 / Bookworm with OpenSSL 3.0.
+Its HTTPS endpoint, `chtml.weisser-zwerg.dev`, terminates TLS in nginx inside the Chatmail VM, independently of Traefik.
+The tests described above confirmed classical X25519 support, while a connection offering only `X25519MLKEM768` failed.
+
+The current upstream background explains why I am waiting for a supported migration:
+
+- The open [post-quantum TLS issue for Postfix](https://github.com/chatmail/relay/issues/828) ties that work to Debian 13 / Trixie and OpenSSL 3.5. It also identifies Dovecot's corresponding TLS settings as work still to investigate.
+- The open [Debian 13 and Dovecot 2.4 issue](https://github.com/chatmail/relay/issues/476) covers incompatible Dovecot configuration changes that the deployment needs to accommodate.
+- A [pull request adding Debian 13 deployment support](https://github.com/chatmail/relay/pull/1002) is also still open and unmerged.
+
+I will continue normal maintenance on the supported setup and follow the project's migration guidance when that work is ready.
+
+This concerns **transport encryption** between clients and relays, and between relays.
+Delta Chat's end-to-end message encryption is a separate layer; upgrading the relay's TLS stack does not by itself make that layer post-quantum.
+
+#### Mailu
+
+My [Mailu installation](../digital-civil-rights-mailu/) has several independent cryptographic roles.
+The HTTPS test above covers one part of the migration; I also need to consider mail transport, domain signatures, certificates and the DNS policies around them.
+
+| Area | What belongs to the review |
+| --- | --- |
+| Web HTTPS | Administration, webmail, autoconfiguration and autodiscovery endpoints, including their certificates and negotiated key exchange. |
+| Mail-client TLS | Authenticated SMTP submission and IMAP, plus POP3 and ManageSieve where enabled. Both the server and the actual desktop/mobile clients need compatible TLS support. |
+| Incoming server-to-server SMTP | STARTTLS offered to other mail servers, including which exchanges those senders can negotiate. |
+| Outgoing server-to-server SMTP | Postfix's TLS connections to recipient mail servers or a configured smarthost. This uses a different TLS client stack from the incoming frontend. |
+| DKIM | Domain signing keys, the public keys published in DNS, and interoperability with the servers verifying those signatures. |
+| TLS certificates | Server authentication, hostname coverage and ACME renewal, separately from hybrid key exchange. |
+| DNS authentication and transport policies | SPF, DMARC, and, where deployed, DNSSEC, DANE/TLSA, MTA-STS and TLS-RPT. These have different roles and dependencies. |
+
+In my deployment, the [front container handles incoming web and mail connections](https://mailu.io/2024.06/contributors/guidelines.html#what-traffic-should-go-through-the-nginx-container), including TLS termination.
+It contains nginx and a [Dovecot mail proxy](https://github.com/Mailu/Mailu/pull/4093), in addition to the separate backend Postfix and Dovecot services.
+Postfix also handles outgoing SMTP, whose [TLS policy is configured separately](https://mailu.io/2024.06/configuration.html#mail-settings).
+That means successful hybrid HTTPS alone would not establish that outgoing mail, or every mail client, also uses hybrid TLS.
+
+**The overlap with Chatmail is in the underlying components and their upgrade dependencies.**
+Both use Postfix and Dovecot, and changes such as Dovecot's configuration migration can affect the surrounding deployment.
+Mailu supplies its components and TLS libraries through its own container images, so its supported releases determine the available upgrade path.
+
+* [DKIM is a signature mechanism](https://www.rfc-editor.org/rfc/rfc6376), so it needs its own migration alongside TLS.
+  Its public keys are deliberately published in DNS, and upgrading transport encryption does not change the signature algorithm or those keys.
+  Any future post-quantum signing choice also needs support from receiving mail systems.
+* [SPF and DMARC](https://mailu.io/2024.06/dns.html#dkim-spf-dmarc-entries) express authorization and handling policies; they do not themselves provide a replacement post-quantum signature algorithm.
+* [MTA-STS](https://www.rfc-editor.org/rfc/rfc8461) publishes a policy for authenticated SMTP TLS, while [TLS-RPT](https://www.rfc-editor.org/rfc/rfc8460) provides reports about transport failures.
+* [DANE/TLSA](https://www.rfc-editor.org/rfc/rfc7672) binds SMTP TLS authentication to DNSSEC, bringing DNSSEC's signature dependencies into the review too.
+
+Compatibility also differs from my private SSH setup: other people's mail servers must still be able to deliver mail.
+Mailu's [documentation emphasizes that SMTP compatibility](https://mailu.io/2024.06/configuration.html#advanced-settings), so enabling hybrid support and requiring it are separate policy decisions here as well.
+OpenPGP or S/MIME encryption of message contents remains another layer, independent of Mailu's transport TLS and DKIM.
+
+**My migration policy is to go with the flow here too.**
+I consume Mailu as an integrated mail-server distribution delivered through container images, and expect its maintainers to coordinate the component and cryptographic-library updates.
+I will follow Mailu's [release notes](https://mailu.io/2024.06/releases.html) and supported migration instructions, adopting post-quantum improvements as upstream integrates them.
+The scope and timing depend on the project's published plans and supported releases.
+
+> **Mailu's upstream work is progressing.** The `2024.06` release line continues to receive maintenance: [patch 2024.06.79](https://github.com/Mailu/Mailu/releases/tag/2024.06.79) was published on 10 December 2026.
+> The [Dovecot 2.4 and Alpine 3.22 migration](https://github.com/Mailu/Mailu/pull/4093) was merged into the development branch on 23 September 2026.
+>
+> On 5 December 2026, Mailu merged [PQC-related passkey, OAuth and TLS options](https://github.com/Mailu/Mailu/pull/4267) into `master`.
+> Its [development documentation](https://github.com/Mailu/Mailu/blob/master/docs/configuration.rst) describes `PQC_SAFE` (default `False`), requiring OpenSSL 3.5+, TLS 1.3, hybrid ML-KEM key exchange and AES-256-GCM for the affected frontend connections.
+> The PR explicitly exempts SMTP port 25 from enforcement for interoperability; the setting also affects passkey and token policies.
+> TLS certificate authentication remains classical.
+>
+> This is development-branch functionality, separate from the stable maintenance releases.
+> I have not found an announced stable-release date for this work or a Mailu-specific post-quantum DKIM rollout plan, so I will follow its progress into a supported release.
+
+My responsibility remains to apply those upgrades, and perform any documented certificate, DKIM-key or DNS changes.
+Afterwards, I need to verify the web endpoints, mail-client connections and incoming/outgoing SMTP separately, including what they actually negotiate.
+
+As with Chatmail, I want to follow a maintained upgrade path while preserving compatibility with the clients and mail systems I depend on.
+
 ### To Be Continued ...
+
+The following inventory topics still need their own detailed review:
+
+- OS
+  - [GrapheneOS](../digital-civil-rights-privacy-ii/), verified boot and attestation - review firmware and app signatures, hardware-backed credentials and phone attestation, plus UEFI Secure Boot and [TPM-backed keys](../identity-signers-and-remoting/) on my computers and servers.
+  - [APT repository signatures](../home-server-infrastructure/#kopia-backup) - inventory the update-signing keys trusted by my Linux systems, including third-party repositories such as Kopia's, and follow their migration plans.
+- Auth
+  - [FIDO2 and WebAuthn](../digital-civil-rights-nextcloud-i/) - review web-account registrations on my [Trezor, YubiKey and Nitrokey](../openssh-fido2-hardwarekey/), plus [password-manager passkeys](../quick-tip-nugget-backup-ios-passwords-and-passkeys-to-keepassxc/).
+    The hardware SSH comparison above covers only part of this topic.
+  - [OpenID Connect](../identity-signers-and-remoting/) - identify which current services depend on identity-provider token signatures and review their algorithms and upgrade paths.
+- OpenPGP and signing
+  - [OpenPGP](../openpgp-card-hardware-keys-remotely/) - review software keys, OpenPGP cards and the Trezor agent for mail, files and signing, including [Web Key Directory](../digital-civil-rights-mailu/#setting-up-openpgp-web-key-directory) and [encrypted Git remotes](../digital-civil-rights-gitea/#git-remote-gcrypt).
+  Plan archive re-encryption and recovery while retaining keys needed for existing ciphertext.
+  - [Git commit signing with OpenPGP](../openpgp-card-hardware-keys-remotely/) - review the configured signing keys and signature verification, alongside my experiments with [RFC 3161 trusted timestamps](../trusted_timestamping/).
+- Privacy networks
+  - [Tor](../digital-civil-rights-networking-i/#tor-browser:-simplified-privacy-and-censorship-resistance) and
+  - [Nym](../digital-civil-rights-networking-nym-node-operator-guide-2026/) 
+  - review Tor client connections and the identity and transport keys on my Nym nodes.
+- [DNS](../identity-rehearsal/#resolve-handshake-names-with-pi-hole) - inspect the Pi-hole → dnscrypt-proxy → Quad9 path and its negotiated protection.
+  Inventory [DNSSEC](../digital-civil-rights-mailu/#domain-name-and-dns-service) across my domains and any [DANE/TLSA](../identity-rehearsal/#https-for-handshake-names) deployments.
 
 ## Conclusion
 
