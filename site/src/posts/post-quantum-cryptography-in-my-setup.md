@@ -60,6 +60,7 @@ This inventory focuses on public-key cryptography.
 - [OpenPGP](../openpgp-card-hardware-keys-remotely/) - software keys, OpenPGP cards, and the Trezor agent for mail, files, and signing. This includes [Web Key Directory](../digital-civil-rights-mailu/#setting-up-openpgp-web-key-directory) and [encrypted Git remotes](../digital-civil-rights-gitea/#git-remote-gcrypt).
 - [Delta Chat](../teleporting-public-ipv6-from-vps-to-homeserver/) - end-to-end encryption keys on the clients, including how I back them up and restore them.
 - [Git commit signing with OpenPGP](../openpgp-card-hardware-keys-remotely/) - the signing key configured in Git. I have also experimented with [RFC 3161 trusted timestamps](../trusted_timestamping/).
+- [Keybase](https://keybase.io/) - encrypted Git repositories and the associated OpenPGP key I use to sign Git commits. Consider [PGPbase](https://github.com/pgpbase/server) and a self-hosted [FOKS](https://foks.pub/) instance as migration options.
 - [OpenID Connect](../identity-signers-and-remoting/) - identity-provider token signatures in my sign-in experiments. Check which of my current services rely on them.
 - [Tor](../digital-civil-rights-networking-i/#tor-browser:-simplified-privacy-and-censorship-resistance) and [Nym](../digital-civil-rights-networking-nym-node-operator-guide-2026/) - Tor client connections and the identity and transport keys on my Nym nodes.
 - [GrapheneOS](../digital-civil-rights-privacy-ii/) - verified boot, firmware and app signing, and hardware-backed credentials on my phone. Check the attestation setup on the phone and UEFI Secure Boot and [TPM-backed keys](../identity-signers-and-remoting/) on my computers and servers.
@@ -1314,25 +1315,398 @@ Afterwards, I need to verify the web endpoints, mail-client connections and inco
 
 As with Chatmail, I want to follow a maintained upgrade path while preserving compatibility with the clients and mail systems I depend on.
 
+### Privacy Networks
+
+The next part of my inventory concerns the privacy networks I use and help operate, starting with NymVPN.
+
+#### NymVPN
+
+I operate a [Nym mixnode on an Avoro VPS](../digital-civil-rights-networking-nym-node-operator-guide/) and a [WireGuard exit gateway on a Netcup VPS](../digital-civil-rights-networking-nym-node-operator-guide-2026/).
+Recently, I completed the relevant work from Nym's [gateway TLS and IP certificate announcement](https://nym.com/docs/operators/changelog#gateway-tls-upgrade).
+
+The gateway already ran Debian 13 with nginx 1.26.3 and OpenSSL 3.5.10, so it had the required ML-KEM support without an operating-system upgrade.
+I followed the upstream gateway setup procedure, preserving the existing bridge configuration and custom firewall rules.
+The resulting checks showed:
+
+| Check | Result |
+| --- | --- |
+| Negotiated TLS 1.3 key exchange | `X25519MLKEM768` |
+| Hostname certificate | ECDSA P-384 |
+| Additional IP address certificate | ECDSA P-384, covering the gateway's IPv4 and IPv6 addresses |
+| Public TLS endpoints | HTTPS on `8443` and WSS on `9001`, verified over both IP families |
+| Certificate renewal | Certbot and `lego-renew.timer` enabled and active |
+| Node health | `nym-node` 1.46.0 healthy |
+
+All eight TLS handshake tests negotiated `X25519MLKEM768`, with certificate-chain and endpoint-identity verification.
+The existing Certbot configuration reused its P-256 key, so moving the hostname certificate to P-384 required a one-time key rotation; future renewals retain the key-reuse policy.
+P-384 remains classical certificate authentication, separate from the hybrid key exchange.
+
+**The IP certificate is an additional certificate alongside the hostname certificate.**
+Its Subject Alternative Name entries identify IP addresses, allowing a client to verify a connection directly to the gateway's public IPv4 or IPv6 address.
+Nym's [IP certificate setup](https://nym.com/docs/operators/nodes/nym-node/configuration/ip-certificates) uses Let's Encrypt's `shortlived` profile, valid for **160 hours**, or six days and sixteen hours.
+Certbot continues managing the hostname certificate, while `lego` and its systemd renewal timer manage the IP certificate.
+Automatic renewal is especially important with that short lifetime.
+
+Nym [announced client-side support for the January 2027 release](https://nym.com/docs/operators/changelog#gateway-tls-upgrade).
+Those clients are intended to try verified `wss://<PUBLIC_IP>:9001` connections first, removing the DNS lookup from that gateway connection.
+The [upstream TLS policy](https://nym.com/docs/operators/nodes/nym-node/configuration/post-quantum-tls) retains classical fallback and TLS 1.2 for compatibility.
+
+The same operator announcement also required opening the Lewes Protocol ports, `41264/tcp` and `51264/udp`, on my mixnode.
+I added the missing UFW rules and verified IPv4 and IPv6 reachability, including incoming UDP test datagrams.
+
+> **This upgrade protects a specific layer: the gateway's HTTPS and WSS transport.**
+> Nym [explicitly lists layers this update leaves unchanged](https://nym.com/docs/operators/nodes/nym-node/configuration/post-quantum-tls#why), including node and client identity keys, Sphinx packet and client-gateway handshakes, and bridge/QUIC transport; post-quantum signatures are also outside its scope.
+> The WireGuard datapath also remains separate from this nginx TLS change.
+> I will follow those upstream changes and verify actual client connections as support arrives.
+
+I will continue to follow the Nym project's roadmap and apply its upgrades as they arrive.
+The team's concrete gateway improvements and clear communication about the remaining cryptographic layers give me confidence that it has a good grip on the post-quantum migration.
+My role is to keep my nodes current and verify the changes as supported releases become available.
+
+#### Tor
+
+I use [Tor](../digital-civil-rights-networking-i/#tor-browser:-simplified-privacy-and-censorship-resistance) as a client, so my practical approach is to keep Tor Browser and the other Tor clients I use updated and follow the project's supported releases.
+
+The Tor Project has [outlined its post-quantum design work](https://blog.torproject.org/happy-families/#and-what-might-grow-directories-again), addressing both future decryption of recorded traffic and eventual active attacks against relay authentication.
+Its [informational proposal 355](https://spec.torproject.org/proposals/355-revisiting-pq.html) explores hybrid circuit-extension handshakes and their trade-offs.
+I will follow that roadmap and adopt the resulting protections through normal client updates as they become available.
+
+### Keybase, PGPbase and FOKS
+
+I also need to account for **Keybase**: I use its encrypted Git repositories, and the OpenPGP key I use.
+Keybase increasingly feels like a dead end for my needs, and I want a migration path whose infrastructure I can operate myself.
+There are still [client commits as of December 2026](https://github.com/keybase/client/commits/master/), but the long-standing [request to open-source its server components](https://github.com/keybase/client/issues/24105) remains unresolved.
+My concern is the service's direction and dependence on centrally operated, closed server infrastructure.
+
+Two projects offer different ways forward:
+
+| Project | Approach and relevance to my setup |
+| --- | --- |
+| [PGPbase](https://github.com/pgpbase/server) | Independently reimplements the server used by existing Keybase clients, including accounts, teams, chat and KBFS. This is the compatibility-oriented option for self-hosting familiar workflows. The project describes itself as experimental and unaudited; I would still need to verify encrypted Git compatibility and a post-quantum migration path. |
+| [FOKS](https://foks.pub/) | A new, fully open-source client/server system with federation, end-to-end encrypted Git and secret storage. Users and teams can work across independently hosted servers. Its native encrypted Git support and hybrid public-key encryption make it the option I want to pursue. |
+
+PGPbase's developer [announced the replacement server in the Keybase discussion](https://github.com/keybase/client/issues/24105#issuecomment-7459126379).
+Its companion projects restore other pieces of the ecosystem: [kbfs-public](https://github.com/pgpbase/kbfs-public) publishes public folders and static websites, while [book-renderer](https://github.com/pgpbase/book-renderer) renders documentation in the Keybase book-content format.
+
+FOKS is developed by [Maxwell Krohn, one of Keybase's co-founders](https://maxk.org/).
+To me, it feels like what Keybase could have become had it not been acquired by Zoom: fully open-source, federated and independently hostable, with post-quantum encryption.
+Krohn's [introduction to FOKS](https://blog.foks.pub/posts/introducing/) describes revisiting ideas the Keybase team had wanted to implement, including federation, an open-source backend and hardware-key support.
+FOKS is a new implementation rather than a Keybase fork, so adopting it means migrating to its clients and identity model.
+Its [cryptographic design](https://github.com/foks-proj/foks-whitepaper/blob/main/crypto.tex) combines Curve25519 and ML-KEM for public-key encryption, while its ordinary signatures use classical Ed25519.
+That distinction between encryption and signing remains relevant here too.
+
+**I plan to host my own FOKS instance in the near future and move my encrypted Git repositories away from Keybase.**
+I will first test repository migration, access from my devices, backup and recovery, and preservation of commit history and signatures before retiring the old remotes.
+
+> Encrypted repository hosting and Git commit signing are separate parts of this migration.
+> I will handle the Keybase-associated signing key, its backup and continued verification of existing commits as part of the OpenPGP review.
+
+### OpenPGP and Signing
+
+In [GPG Agent Forwarding with Hardware Tokens, particularly its discussion of "The PGP Problem"](../openpgp-card-hardware-keys-remotely/#the-pgp-problem), I acknowledged OpenPGP's complexity and the opportunities for mistakes in key management.
+At the same time, I value its hardware support, interoperability and recovery options.
+My main OpenPGP workflow is the [OpenPGP card workflow](../openpgp-card-hardware-keys-remotely/#general-information-about-pgp/gpg): generate the key in a controlled environment, retain a protected offline backup, and import it into a hardware token for everyday use.
+That backup makes the same private key available in software for emergencies, allowing me to recover access without waiting for replacement hardware.
+
+> [Trezor's seed-based recovery model](../openpgp-card-hardware-keys-remotely/#pgp-via-roman-zayde%E2%80%99s-trezor-agent) is a different arrangement, and Trezor is not part of my normal OpenPGP workflow.
+> In the recovery scenario I described, I would need to obtain another compatible device to restore access.
+> That introduces potential delays and hardware-availability problems, which is why I prefer the card workflow with its independent software recovery option.
+
+**My default is to keep private keys in a dedicated hardware signer.**
+I am uncomfortable leaving a private key on an everyday computer's disk, even encrypted, and then keeping it unlocked in a software agent's memory during use.
+As I explained in my [article about the signer pattern](../identity-signers-and-remoting/#pattern-overview), applications can send requests to a specialized device that performs the private-key operation internally.
+Keeping the private key out of the everyday operating system's files and memory greatly reduces the opportunity for malware to steal it for later use.
+The device's approval policy also matters, since a compromised computer may still request unwanted operations.
+
+I accept software keys in selected workflows as a deliberate tradeoff between convenience and risk.
+My Keybase-associated OpenPGP key for Git commit signing is one example: it is convenient to use, and Keybase provides a well-established association between that key and my public identity.
+
+Recently, [I commented on trezor-agent's GnuPG 2.5 compatibility issue](https://github.com/romanz/trezor-agent/issues/515#issuecomment-6910162858) after encountering it with `git-remote-gcrypt`.
+The discussion prompted me to examine [age for encryption and SSH signatures for signing](../openpgp-card-hardware-keys-remotely/#2026-11-16:-trezor-backed-encryption-with-age-and-ssh-signatures), following the maintainer's recommendation.
+However, [comparing these alternatives with my existing workflows](../openpgp-card-hardware-keys-remotely/#which-of-my-workflows-could-use-these-alternatives?) showed why replacing OpenPGP involves more than changing encryption commands.
+Email clients, Proton interoperability, WKD discovery and key certification depend on an integrated ecosystem; encrypted Git remotes and remote hardware-backed decryption also leave integration gaps.
+Some workflows can move independently, while existing ciphertext, signatures and recovery procedures still need to remain usable.
+
+#### My Three Keys
+
+For this migration, I have three distinct OpenPGP identities to consider:
+
+| Key | Use and custody | Public-key distribution |
+| --- | --- | --- |
+| **Keybase-associated RSA-4096 key** | Software key used to sign Git commits. | Widely distributed and associated with my public identity. |
+| **Personal OpenPGP card key** | Encrypts and signs important data. The hardware token handles everyday operations; a protected offline software backup provides emergency recovery. | Deliberately limited distribution, for example to servers that encrypt important data to me. |
+| **Separate RSA-4096 email key** | Software key for receiving OpenPGP-encrypted email. This is rarely used, although services such as Proton can discover it and encrypt mail automatically. | Published through [WKD](../digital-civil-rights-mailu/#setting-up-openpgp-web-key-directory), so it is publicly discoverable even though the correspondence is private. |
+
+<br>
+
+As with SSH, I continue to accept RSA-4096 for my current threat model while following the migration to mature post-quantum implementations.
+The restricted distribution of my card key's public component is also relevant to its exposure, as discussed for [SSH login keys above](#pq-upgrade).
+For now, I will retain these keys and my established recovery workflow while tracking the following developments.
+
+#### Post-Quantum OpenPGP: Standards and Software
+
+**OpenPGP now has a post-quantum standard:** [RFC 9980](https://www.rfc-editor.org/rfc/rfc9980.html), published in June 2026.
+Its principal hybrid algorithms are:
+
+| Purpose | Required combination | Larger recommended combination |
+| --- | --- | --- |
+| Encryption | ML-KEM-768 + X25519 | ML-KEM-1024 + X448 |
+| Signatures | ML-DSA-65 + Ed25519 | ML-DSA-87 + Ed448 |
+
+The RFC also defines optional standalone SLH-DSA signatures.
+A useful migration provision in [section 3.5](https://www.rfc-editor.org/rfc/rfc9980.html#section-3.5) allows an ML-KEM-768 + X25519 encryption subkey on an existing v4 certificate.
+That can preserve the primary key and fingerprint while upgrading encryption; the primary key's classical certification signatures remain unchanged.
+The other new algorithms, including the hybrid signing algorithms, require v6 or newer certificates.
+
+**Implementation support and interoperability still need care.**
+[GnuPG 2.5.24](https://lists.gnupg.org/pipermail/gnupg-announce/2026q3/000516.html) added the `--allow-9980` mode in September 2026, alongside its existing LibrePGP Kyber/ECC approach.
+[GnuPG 2.5.25](https://lists.gnupg.org/pipermail/gnupg-announce/2026q4/000518.html), released on 9 December, changed the default `pqc` algorithm to `kyber768_bp384`, but explicitly warns that its additional RFC 9980 support is insufficiently tested and has known import/export bugs.
+A key described as `pqc` by GnuPG therefore does not automatically imply the IETF representation or compatibility with other clients.
+
+[Sequoia has demonstrated hybrid encryption and signing](https://sequoia-pgp.org/blog/2025/11/15/202511-post-quantum-cryptography/), and [Proton is rolling out post-quantum email encryption](https://proton.me/blog/introducing-post-quantum-encryption), including to free accounts.
+The [OpenPGP interoperability test suite](https://sequoia-pgp.gitlab.io/openpgp-interoperability-test-suite/) is one place to follow compatibility between implementations.
+
+Further IETF draft work covers [NIST and Brainpool composite schemes](https://datatracker.ietf.org/doc/draft-ietf-openpgp-nist-bp-comp/), [communicating replacement keys](https://datatracker.ietf.org/doc/draft-ietf-openpgp-replacementkey/) and [references to external secret keys](https://datatracker.ietf.org/doc/draft-ietf-openpgp-external-secrets/).
+These address algorithm choices, identity transitions and hardware integration; the external-key draft does not itself add cryptographic operations to a card.
+
+#### OpenPGP Cards and an Interim Hybrid Approach
+
+The [published OpenPGP Card specification](https://gnupg.org/ftp/specs/) remains version 3.4.1 from April 2020.
+
+GnuPG offers an interesting intermediate arrangement.
+In a [May 2025 mailing-list discussion](https://lists.gnupg.org/pipermail/gnupg-users/2025-May/067602.html), Werner Koch recommended combining **an ECC private key on a smartcard with a Kyber private key on disk**.
+A [follow-up describes an experimental setup](https://lists.gnupg.org/pipermail/gnupg-users/2025-May/067630.html), and the [GnuPG manual](https://www.gnupg.org/documentation/manuals/gnupg/Operational-GPG-Commands.html) documents composite keys with one component on a smartcard.
+Both components contribute to recovering the message's encryption key.
+
+> This can protect recorded ciphertext against a future quantum attack while retaining a hardware-held classical component.
+> However, the post-quantum private component is exposed to the host operating system.
+> If that component is stolen, a future break of the classical algorithm could defeat the remaining protection without possession of the card.
+> Recovery also needs both components.
+> For me, this is an interim option to follow, with a different custody tradeoff from my preferred workflow.
+
+The vendor announcements also need to be read by interface:
+
+- [Yubico's next-generation PQC beta](https://www.yubico.com/pqc-beta-program/) announces ML-DSA and ML-KEM capabilities for FIDO2 and PIV use cases. It does not commit to post-quantum OpenPGP Card support. Existing YubiKey 5 devices cannot receive firmware upgrades, as noted in the [hardware comparison above](#hardware-ssh-keys).
+- [Nitrokey plans PQC firmware support](https://docs.nitrokey.com/nitrokeys/nitrokey3/faq#q-what-is-the-status-of-post-quantum-cryptography-pqc-support-on-the-nitrokey-3) for Nitrokey 3, starting with ML-DSA through FIDO2. It gives no delivery date, and that first feature does not establish OpenPGP Card support.
+
+#### My Migration Policy
+
+I will keep my current keys for now and follow the standards, software and hardware developments together.
+Before migrating, I want compatible encryption and signature verification, reliable import/export, and tested recovery for the complete key.
+The card-backed identity, the public Git-signing identity and the WKD email identity can move on separate schedules.
+I will retain the keys needed to decrypt existing archives and the public certificates needed to verify old signatures, including Git commits and my [RFC 3161 timestamp experiments](../trusted_timestamping/).
+Re-encrypting archives I still control will be part of that migration; it cannot withdraw copies already collected by someone else.
+
+> When migrating encryption, every recipient matters, including recovery and encrypt-to-self keys.
+> [RFC 9980 section 3.1](https://www.rfc-editor.org/rfc/rfc9980.html#section-3.1) explains that adding a post-quantum recipient alongside a classical recipient leaves a classical route to the same session key.
+
+**My preferred destination is the familiar workflow with post-quantum hardware support:** generate the key in a controlled environment, keep a protected offline software backup, import it into a compatible hardware token, and use the token for everyday operations.
+I want to return to that same balance of hardware custody and independent emergency recovery once the complete stack supports it.
+
+##### Rolling a Key
+
+For a complete post-quantum migration, I need to replace the **primary certification key** too, giving the identity a new fingerprint.
+Adding a hybrid encryption subkey to an existing certificate is a useful intermediate step, but its classical primary key remains the authority over the identity and its subkeys.
+Once that primary algorithm can be broken, an attacker could forge those bindings.
+
+For a planned replacement while the old key is still trustworthy, I would use this procedure:
+
+1. **Create and test the replacement.** Generate the new primary key and required subkeys in the controlled environment. Preserve the complete private-key backup, public certificate and revocation certificate before importing keys into hardware. Verify hardware operation and independent software recovery.
+2. **Document continuity.** Certify the new identity with the old primary certification key. Write a dated transition statement containing both full fingerprints, the reason for replacement, the changeover plan and download locations. Sign it with both old and new signing keys, following [Riseup's transition-statement example](https://riseup.net/en/security/message-security/openpgp/key-transition).
+3. **Distribute the update.** Publish the replacement certificate and transition statement through the channels used for that identity. Notify correspondents directly where needed. Keep the card identity's transition within its existing limited audience.
+4. **Switch and verify consumers.** Update Git signing settings and hosting accounts, email clients, server encryption recipients and backup jobs as applicable. Check actual fingerprints on new signatures and ciphertext, and verify that another client can obtain and use the replacement.
+5. **Retire the old key after the cutover works.** Stop selecting it for new operations and distribute the chosen expiry or revocation update. For an ordinary replacement, use the appropriate supersession or retirement reason; compromise is a different event. [RFC 9580 distinguishes these reasons](https://www.rfc-editor.org/rfc/rfc9580.html#section-5.2.3.31), including their effect on historical signatures. Check application behavior before publishing a revocation.
+6. **Preserve historical access.** Retain the old private encryption keys for existing ciphertext and the old public certificates for signature verification. Verifying an old signature does not require the old private signing key.
+
+The old-key certification and dual signatures provide evidence of continuity, but they do not universally transfer correspondents' trust settings or other people's certifications.
+Recipients may need to explicitly accept or certify the replacement.
+Establish that new trust while the old algorithm is still trustworthy; its signature cannot provide permanent protection against future forgery.
+
+**WKD and keyservers help distribute the change, with different limitations.**
+[WKD](https://datatracker.ietf.org/doc/html/draft-koch-openpgp-webkey-service-22#section-3.1) publishes the current certificate for an email address and permits returning a revoked old certificate alongside the new one.
+That does not guarantee clients will replace an already accepted or cached key automatically.
+On [keys.openpgp.org](https://keys.openpgp.org/about/faq/), verifying the same email address for a new key moves its association to that key; third-party certifications are not distributed by default, apart from supported attested certifications.
+I would therefore distribute the signed transition statement separately too.
+
+The [OpenPGP Key Replacement draft](https://datatracker.ietf.org/doc/draft-ietf-openpgp-replacementkey/) proposes authenticated forward and backward references between primary keys, allowing supporting applications to establish an identity-equivalence binding.
+As of December 2026 it remains work in progress, so I would use it where supported alongside the explicit transition procedure.
+
+For further reading:
+
+- [GPG Cheat Sheet](https://gock.net/blog/2020/gpg-cheat-sheet) covers the underlying operations. Use full fingerprints when selecting keys.
+- [OpenPGP Best Practices](https://riseup.net/en/security/message-security/openpgp/best-practices) provides historical context, but now explicitly marks itself deprecated; its old configuration recommendations need care.
+- PGP FAN's [OpenPGP Identity Structure](https://articles.59.ca/doku.php?id=pgpfan:identstruct) explains primary keys and subkeys, while [PGP Key Expiry is a Usability Nightmare](https://articles.59.ca/doku.php?id=pgpfan:expire) offers a critical view of expiry policies. Extending an expiry date does not rotate the key material.
+- The [GnuPG key-management manual](https://www.gnupg.org/documentation/manuals/gnupg/OpenPGP-Key-Management.html) documents certification, revocation and card transfer, including the need to back up private keys before transferring them to a card.
+
+### Auth
+
+For authentication, I distinguish between delegating identity assertions to a provider and using credentials that I control directly.
+
+#### OpenID Connect
+
+I generally avoid third-party "Sign in with ..." services, for the reasons discussed in my [identity and credential management article](../digital-civil-rights-privacy-ii/#identity-and-credential-management).
+If the identity provider closes or suspends my account, I may also lose access to services that depend on that login.
+That is a dependency I prefer to avoid for important accounts.
+
+This is a choice about whom I depend on; OpenID Connect can also use an identity provider I operate myself.
+As explained in my [signer article](../identity-signers-and-remoting/#pattern-overview), the provider signs an assertion about my authentication.
+Where I use OIDC, its token signatures, verification software and transport TLS need compatible migration paths.
+I will follow the selected provider's and clients' supported upgrades; this is a limited part of my own migration work.
+
+#### FIDO2, WebAuthn and Passkeys
+
+**FIDO2 authentication is my main use for the Trezor.**
+I use it to protect my [most important accounts](../digital-civil-rights-nextcloud-i/), including accounts whose recovery functions can unlock other services.
+Hardware-backed FIDO2 credentials are also my normal way of authenticating to my most important SSH servers, as described in my [SSH hardware-key article](../openssh-fido2-hardwarekey/).
+During everyday use, the device performs the private-key operation internally, without exporting usable private-key material to the workstation.
+
+[Recoverability is why I prefer Trezor](../openssh-fido2-hardwarekey/#additonal-remarks:).
+My existing YubiKey and Nitrokey FIDO2 credentials cannot be exported for restoration from a software backup.
+Registering a second independent security key is an alternative, but it means maintaining separate registrations rather than backing up the same credentials.
+Trezor lets me recover using its seed backup and a compatible replacement device, accepting the time and availability implications of obtaining one.
+For [resident FIDO2 credentials](https://trezor.io/guides/bonus-tools/using-your-trezor-as-a-security-key-fido-2-and-u2f), I also need to save their credential IDs and restore them after recovering the device.
+For SSH, I retain the [security-key handle files](https://trezor.io/guides/bonus-tools/ssh-with-trezor) too.
+This differs from my OpenPGP card workflow, where the offline private-key backup also permits direct emergency use in software.
+
+**The public-key exposure is relatively contained.**
+A WebAuthn credential's public key is normally held by the service I registered it with; an SSH login key is held by the servers where I authorized it.
+I do not publish these as widely as my OpenPGP Git-signing identity.
+That is one reason I am comfortable continuing to use them while the migration develops.
+The [FIDO Alliance's December 2026 statement](https://fidoalliance.org/why-passkeys-remain-essential-as-cryptography-evolves/) makes the same observation about public-key exposure and continues to recommend passkeys while accelerating work on cryptographic agility with the W3C.
+
+My other group is [password-manager passkeys](../quick-tip-nugget-backup-ios-passwords-and-passkeys-to-keepassxc/), including those managed by iOS and Bitwarden.
+Passkeys can be hardware-bound or synchronized; the latter are another way to hold and use FIDO/WebAuthn credentials.
+For these providers, the cryptographic implementation and rollout are largely outside my control.
+I depend on updates to the provider, operating system, browser and the websites I use, while keeping their recovery arrangements usable.
+
+**There is already progress toward post-quantum credentials.**
+[RFC 9964](https://www.rfc-editor.org/rfc/rfc9964.html), published in May 2026, defines ML-DSA for JOSE and COSE, including the encodings used by WebAuthn.
+The website, verification library, browser and authenticator all need compatible support.
+[1Password announced ML-DSA passkey support](https://1password.com/blog/post-quantum-passkeys) in October 2026.
+[Hybrid classical/post-quantum signatures for JOSE and COSE](https://datatracker.ietf.org/doc/draft-ietf-jose-pq-composite-sigs/) are also under development.
+
+I have not found a committed post-quantum FIDO2 rollout for my Trezor Model T.
+Trezor's [Safe 7 quantum-readiness documentation](https://trezor.io/guides/trezor-devices/trezor-safe-7/going-quantum-our-choices-for-trezor-safe-7-s-quantum-readiness) concerns firmware verification and device authenticity, which are separate from post-quantum WebAuthn credentials.
+A future hardware replacement should preserve the recoverability I value today.
+
+> For hardware, the [Yubico PQC beta](https://www.yubico.com/pqc-beta-program/) includes ML-DSA passkeys on new devices; existing YubiKey 5 devices cannot gain this through a firmware update.  
+> [Nitrokey plans ML-DSA for FIDO2](https://docs.nitrokey.com/nitrokeys/nitrokey3/faq#q-what-is-the-status-of-post-quantum-cryptography-pqc-support-on-the-nitrokey-3) through firmware, without a delivery date.
+
+**The planned automatic migration is especially useful.**
+The W3C's [post-quantum transition discussion](https://github.com/w3c/webauthn/issues/2417) addresses upgrading existing credentials without requiring users to manually register replacements at every website.
+The proposed [`algUpgrade` extension](https://github.com/w3c/webauthn/pull/2523), opened on 15 December 2026, would work during an ordinary authentication:
+
+1. The website requests an upgrade to a supported algorithm.
+2. The authenticator generates a replacement credential.
+3. The existing credential signs an assertion containing the replacement's public-key information.
+4. The website verifies that assertion and records the new credential for subsequent logins.
+
+Related proposals cover [retaining overridden credentials](https://github.com/w3c/webauthn/pull/2475) and [recovering when a replacement fails to reach the website](https://github.com/w3c/webauthn/pull/2520); [CTAP integration for hardware authenticators](https://github.com/w3c/webauthn/issues/2524) is also being discussed.
+As of December 2026, these remain open proposals, with `algUpgrade` still a draft PR.
+The [WebAuthn working-group charter](https://www.w3.org/2026/09/wg-webauthn-charter.html) targets Level 4 completion in Q4 2028, which is a planning target rather than a promised deployment date for this feature.
+
+The transition must happen while the old credential still provides trustworthy authentication.
+Once a replacement works, the service also needs to retire the vulnerable classical credential; leaving both accepted preserves the old authentication route.
+
+I will continue using my existing hardware credentials, keep software and firmware current, and follow the providers' supported migration paths.
+
+Ideally, I would like to see a production post-quantum hardware authenticator with a recovery model comparable to my Trezor!
+
+### OS
+
+#### APT Repository Signatures
+
+For my Debian and Ubuntu systems, the important question is how I continue to authenticate the software installed through APT.
+The distribution and third-party repository signing keys are trust anchors: if an attacker could forge their signatures, they could offer malicious updates that appear to come from a trusted publisher.
+Unlike my relatively private login keys, archive signing keys are public by design.
+
+[APT's authentication chain](https://manpages.debian.org/trixie/apt/apt-secure.8.en.html#SIGNED_REPOSITORIES) works through signed repository metadata:
+
+```txt
+Trusted archive public key
+  -> verify InRelease, or Release + Release.gpg
+  -> authenticate hashes of package indexes
+  -> authenticate hashes of downloaded .deb files
+```
+
+APT normally authenticates packages through this chain rather than checking an individual publisher signature inside every `.deb`.
+This establishes their origin and integrity relative to the trusted archive; I still depend on the publisher to deliver trustworthy software.
+HTTPS can protect transport, but it does not turn a classical archive signature into a post-quantum one.
+
+**The migration needs to preserve that existing chain of trust.**
+The required ingredients are:
+
+1. Deliver APT and verifier versions that understand the chosen post-quantum signatures.
+2. Deliver the replacement trusted archive keys through updates that existing machines can still authenticate.
+3. Introduce the new signatures with a compatibility period for supported clients.
+4. Make upgraded clients require post-quantum authentication, then retire the classical acceptance path according to the distribution's policy.
+
+The transition must reach deployed machines before the old signatures become practically forgeable; fetching a new key through an already broken authentication path would not establish reliable continuity.
+
+**Ubuntu has announced work on the archive infrastructure.**
+In its [December 2026 roadmap](https://ubuntu.com/blog/ubuntu-post-quantum-cryptography), Canonical states that Ubuntu's archive metadata is still signed with RSA-4096.
+Ubuntu 26.10 uses Sequoia's `sqv` verifier.
+Canonical explicitly identifies distribution of verification support and trusted keys through the existing authenticated update chain as a requirement, and targets significant package-signing infrastructure work for **Ubuntu 28.04 LTS and beyond**.
+
+**Debian is discussing the transition, without a confirmed archive-signing cutover date that I could find.**
+The [December 2026 developer discussion](https://lists.debian.org/debian-devel/2026/12/msg00020.html) includes [questions about the algorithms APT will accept](https://lists.debian.org/debian-devel/2026/12/msg00037.html).
+The [APT maintainer's response](https://lists.debian.org/debian-devel/2026/12/msg00041.html) explains that Trixie already uses `sqv`, while the cryptographic backend used to build Sequoia also matters for post-quantum support.
+This needs coordinated archive, verifier and policy changes.
+Debian's existing [archive-key replacement procedure](https://ftp-master.debian.org/keys.html) already distributes new keys in archive packages and announces them before use; that provides an established mechanism for introducing new trust anchors.
+
+**Third-party repositories need their own transitions.**
+My [home-server setup](../home-server-infrastructure/#kopia-backup) also trusts repositories such as Kopia's and Docker's.
+Their signing keys and release infrastructure belong to those publishers, so a distribution keyring update does not automatically migrate them.
+For example, [Kopia's installation instructions](https://kopia.io/docs/installation/#linux-installation-using-apt-debian-ubuntu) install its public key in `/etc/apt/keyrings/kopia-keyring.gpg` and reference it through `Signed-By`.
+I have not found a published Kopia APT post-quantum signing schedule.
+
+My practical approach is to:
+
+- Record each configured repository, its trusted primary and signing-subkey fingerprints, algorithms, expiry dates, and whether its keyring is package-managed or maintained manually.
+- Keep supported systems current, including APT, its verifier and the appropriate `debian-archive-keyring` or `ubuntu-keyring` package, so they receive authenticated transition updates.
+- Follow each third-party publisher's signing-key announcements and verify the documented replacement before updating its trusted key material.
+- Use repository-specific [`Signed-By` configuration](https://manpages.debian.org/trixie/apt/sources.list.5.en.html#THE_DEB_AND_DEB-SRC_TYPES:_OPTIONS). It limits which keys authenticate that source; choosing the repository still means trusting the software it can supply.
+- Keep signature verification enabled throughout the transition and verify that the upgraded client actually enforces the new authentication policy.
+
+I will follow the distributions' supported signing-key migration rather than replace their trust anchors on my own.
+For now, this remains work to track and apply through authenticated updates, with separate attention to every additional package publisher I trust.
+
+#### Secure Boot and Kernel Signatures
+
+Trust in the operating system also involves authenticating the software that executes during startup and the modules loaded into the kernel.
+[Canonical's December 2026 roadmap](https://ubuntu.com/blog/ubuntu-post-quantum-cryptography) reports that **Ubuntu 26.10 can verify ML-DSA signatures on locally built kernel modules**, with the corresponding certificate enrolled through a Machine Owner Key (MOK).
+The upstream [Linux module-signing documentation](https://www.kernel.org/doc/html/latest/admin-guide/module-signing.html) describes ML-DSA support alongside the existing classical algorithms.
+
+This is one part of the migration: Canonical's distributed kernel images and prebuilt modules still use conventional signatures.
+It does not yet provide a fully post-quantum boot chain.
+
+On a typical Ubuntu UEFI system, [firmware verifies shim, shim verifies GRUB, and GRUB uses shim's verification facilities to authenticate the kernel](https://documentation.ubuntu.com/security/security-features/platform-protections/secure-boot/).
+The kernel then verifies loadable modules according to its enforcement policy.
+The complete transition therefore spans several independently maintained components:
+
+| Component | Responsible party |
+| --- | --- |
+| UEFI firmware | Hardware manufacturer |
+| Secure Boot trust databases | Firmware vendor and administrator |
+| Shim | Distribution and signing authority |
+| GRUB | Upstream project and distribution |
+| Linux kernel | Kernel developers and distribution |
+| Third-party kernel modules | Driver publisher |
+
+Canonical is working with hardware manufacturers on the boot-chain transition.
+As of December 2026, [Microsoft's firmware guidance](https://learn.microsoft.com/en-us/windows-hardware/manufacture/desktop/pqc-uefi-secure-boot-requirements-windows-devices) identifies **UEFI 2.12 as forthcoming**, with capabilities for cryptographic algorithm migration, multiple signatures and trust-database updates.
+An announced specification does not establish that an existing machine's firmware implements those capabilities.
+
+The order matters here too: firmware must first gain verification support and trusted keys through an authenticated update before it can accept a bootloader signed only with the new algorithms.
+For existing hardware, the manufacturer's firmware-update support may determine whether a complete transition is possible without replacing the machine.
+I will follow the supported firmware and distribution upgrades for my systems, and check boot and recovery-media compatibility before retiring old trust anchors.
+
 ### To Be Continued ...
 
 The following inventory topics still need their own detailed review:
 
 - OS
-  - [GrapheneOS](../digital-civil-rights-privacy-ii/), verified boot and attestation - review firmware and app signatures, hardware-backed credentials and phone attestation, plus UEFI Secure Boot and [TPM-backed keys](../identity-signers-and-remoting/) on my computers and servers.
-  - [APT repository signatures](../home-server-infrastructure/#kopia-backup) - inventory the update-signing keys trusted by my Linux systems, including third-party repositories such as Kopia's, and follow their migration plans.
-- Auth
-  - [FIDO2 and WebAuthn](../digital-civil-rights-nextcloud-i/) - review web-account registrations on my [Trezor, YubiKey and Nitrokey](../openssh-fido2-hardwarekey/), plus [password-manager passkeys](../quick-tip-nugget-backup-ios-passwords-and-passkeys-to-keepassxc/).
-    The hardware SSH comparison above covers only part of this topic.
-  - [OpenID Connect](../identity-signers-and-remoting/) - identify which current services depend on identity-provider token signatures and review their algorithms and upgrade paths.
-- OpenPGP and signing
-  - [OpenPGP](../openpgp-card-hardware-keys-remotely/) - review software keys, OpenPGP cards and the Trezor agent for mail, files and signing, including [Web Key Directory](../digital-civil-rights-mailu/#setting-up-openpgp-web-key-directory) and [encrypted Git remotes](../digital-civil-rights-gitea/#git-remote-gcrypt).
-  Plan archive re-encryption and recovery while retaining keys needed for existing ciphertext.
-  - [Git commit signing with OpenPGP](../openpgp-card-hardware-keys-remotely/) - review the configured signing keys and signature verification, alongside my experiments with [RFC 3161 trusted timestamps](../trusted_timestamping/).
-- Privacy networks
-  - [Tor](../digital-civil-rights-networking-i/#tor-browser:-simplified-privacy-and-censorship-resistance) and
-  - [Nym](../digital-civil-rights-networking-nym-node-operator-guide-2026/) 
-  - review Tor client connections and the identity and transport keys on my Nym nodes.
+  - [GrapheneOS](../digital-civil-rights-privacy-ii/), verified boot and attestation - review firmware and app signatures, hardware-backed credentials and phone attestation, plus [TPM-backed keys](../identity-signers-and-remoting/) on my computers and servers.
 - [DNS](../identity-rehearsal/#resolve-handshake-names-with-pi-hole) - inspect the Pi-hole → dnscrypt-proxy → Quad9 path and its negotiated protection.
   Inventory [DNSSEC](../digital-civil-rights-mailu/#domain-name-and-dns-service) across my domains and any [DANE/TLSA](../identity-rehearsal/#https-for-handshake-names) deployments.
 
